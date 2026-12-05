@@ -1,0 +1,12 @@
+{
+  "name": "splitwisely",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Splitwisely — Personal expense tracker & incremental itemized bill splitter",
+  "scripts": {
+    "build": "npm --prefix server install && npm --prefix client install --legacy-peer-deps && npm --prefix client run build",
+    "start": "npm --prefix server start",
+    "test": "npm --prefix server test"
+  }
+}
+
