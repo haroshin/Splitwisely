@@ -25,23 +25,33 @@ export function createApp() {
     })
   );
 
-  const allowedOrigins = (process.env.CLIENT_URL || 'http://localhost:5173')
-    .split(',')
-    .map((o) => o.trim())
+  const allowedOrigins = [
+    ...(process.env.CLIENT_URL || 'http://localhost:5173').split(','),
+    process.env.RENDER_EXTERNAL_URL || '',
+  ]
+    .map((o) => o.trim().replace(/\/$/, ''))
     .filter(Boolean);
 
-  app.use(
-    cors({
+  app.use((req, res, next) => {
+    const requestHostOrigin = req.headers.host
+      ? `${req.protocol}://${req.headers.host}`
+      : null;
+
+    return cors({
       origin(origin, callback) {
-        // Allow same-origin requests, server-to-server, and configured frontend origins
-        if (!origin || allowedOrigins.includes(origin)) {
+        const cleanOrigin = origin ? origin.replace(/\/$/, '') : '';
+        if (
+          !cleanOrigin ||
+          allowedOrigins.includes(cleanOrigin) ||
+          (requestHostOrigin && cleanOrigin === requestHostOrigin)
+        ) {
           return callback(null, true);
         }
         return callback(new Error(`Origin ${origin} not allowed by CORS`));
       },
       credentials: true,
-    })
-  );
+    })(req, res, next);
+  });
 
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
