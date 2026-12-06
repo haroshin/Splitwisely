@@ -204,8 +204,8 @@ describe('Shared Rooms (Hostel / Flat / Villa) Multi-User Integration', () => {
     assert.equal(toKiran.amountPaise, 1000);
     assert.ok(detail.data.shareSummaryText.includes('Priya pays Arjun: ₹70.00'));
 
-    // Priya settles ₹70 to Arjun via UPI
-    const stRes = await apiFetch(`/rooms/${roomId}/settlements`, {
+    // Debtor (Priya) must NOT be allowed to mark her own debt to Arjun as paid
+    const blockedSettle = await apiFetch(`/rooms/${roomId}/settlements`, {
       method: 'POST',
       token: priya.token,
       body: {
@@ -215,7 +215,27 @@ describe('Shared Rooms (Hostel / Flat / Villa) Multi-User Integration', () => {
         paymentMethod: 'UPI',
       },
     });
+    assert.equal(blockedSettle.status, 403);
+
+    // Receiver (Arjun, who paid the original bill and receives ₹70) confirms receipt
+    const stRes = await apiFetch(`/rooms/${roomId}/settlements`, {
+      method: 'POST',
+      token: arjun.token,
+      body: {
+        fromUserId: priya.id,
+        toUserId: arjun.id,
+        amountPaise: 7000,
+        paymentMethod: 'UPI',
+      },
+    });
     assert.equal(stRes.status, 201);
+
+    // Non-receiver (Priya) cannot delete Arjun's confirmed settlement
+    const blockedDelSt = await apiFetch(
+      `/rooms/${roomId}/settlements/${stRes.data.settlement._id}`,
+      { method: 'DELETE', token: priya.token }
+    );
+    assert.equal(blockedDelSt.status, 403);
 
     const afterSettle = await apiFetch(`/rooms/${roomId}`, { token: arjun.token });
     assert.equal(afterSettle.data.suggestedTransfers.length, 1);

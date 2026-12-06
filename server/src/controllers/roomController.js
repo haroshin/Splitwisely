@@ -868,6 +868,13 @@ export const createRoomSettlement = asyncHandler(async (req, res) => {
   const { room } = await requireRoomMember(req.params.roomId, req.user._id);
   const { fromUserId, toUserId, amountPaise, settledAt, paymentMethod, notes } = req.body;
 
+  if (toUserId !== req.user._id.toString()) {
+    throw new AppError(
+      'Only the person receiving the money can mark this payment as received.',
+      403
+    );
+  }
+
   if (fromUserId === toUserId) {
     throw new AppError('Payer and receiver must be different room members', 400);
   }
@@ -905,8 +912,15 @@ export const updateRoomSettlement = asyncHandler(async (req, res) => {
   });
   if (!settlement) throw new AppError('Room settlement not found', 404);
 
+  if (settlement.toUserId.toString() !== req.user._id.toString()) {
+    throw new AppError('Only the person who received this payment can edit it.', 403);
+  }
+
   const nextFrom = req.body.fromUserId || settlement.fromUserId.toString();
-  const nextTo = req.body.toUserId || settlement.toUserId.toString();
+  const nextTo = settlement.toUserId.toString();
+  if (req.body.toUserId && req.body.toUserId !== nextTo) {
+    throw new AppError('Receiver cannot be changed to another member.', 403);
+  }
   if (nextFrom === nextTo) {
     throw new AppError('Payer and receiver must be different room members', 400);
   }
@@ -916,12 +930,6 @@ export const updateRoomSettlement = asyncHandler(async (req, res) => {
     if (!m) throw new AppError('Selected payer is not in this room', 400);
     settlement.fromUserId = m.userId;
     settlement.fromUserName = m.name;
-  }
-  if (req.body.toUserId) {
-    const m = room.members.find((x) => x.userId.toString() === req.body.toUserId);
-    if (!m) throw new AppError('Selected receiver is not in this room', 400);
-    settlement.toUserId = m.userId;
-    settlement.toUserName = m.name;
   }
   if (req.body.amountPaise !== undefined) settlement.amountPaise = req.body.amountPaise;
   if (req.body.paymentMethod !== undefined) settlement.paymentMethod = req.body.paymentMethod;
@@ -943,6 +951,10 @@ export const deleteRoomSettlement = asyncHandler(async (req, res) => {
     roomId: room._id,
   });
   if (!settlement) throw new AppError('Room settlement not found', 404);
+
+  if (settlement.toUserId.toString() !== req.user._id.toString()) {
+    throw new AppError('Only the person who received this payment can delete it.', 403);
+  }
 
   await settlement.deleteOne();
   res.json({ message: 'Room settlement deleted' });

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import Modal from '../common/Modal';
 import { roomsApi, getErrorMessage } from '../../api/client';
 import { paiseToRupees, rupeesToPaise, toInputDate } from '../../utils/currency';
+import { useAuth } from '../../context/AuthContext';
 
 export default function RoomSettleModal({
   open,
@@ -11,11 +12,13 @@ export default function RoomSettleModal({
   initialSettlement = null,
   onSettled,
 }) {
+  const { user } = useAuth();
   const isEditing = Boolean(initialSettlement);
-  const members = room?.members || [];
+  const otherMembers = (room?.members || []).filter(
+    (m) => String(m.userId) !== String(user?.id)
+  );
 
   const [fromUserId, setFromUserId] = useState('');
-  const [toUserId, setToUserId] = useState('');
   const [amount, setAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('UPI');
   const [settledAt, setSettledAt] = useState(toInputDate());
@@ -28,21 +31,18 @@ export default function RoomSettleModal({
     setError('');
     if (initialSettlement) {
       setFromUserId(String(initialSettlement.fromUserId));
-      setToUserId(String(initialSettlement.toUserId));
       setAmount(String(paiseToRupees(initialSettlement.amountPaise)));
       setPaymentMethod(initialSettlement.paymentMethod || 'UPI');
       setSettledAt(toInputDate(initialSettlement.settledAt));
       setNotes(initialSettlement.notes || '');
     } else if (preset) {
       setFromUserId(String(preset.fromUserId));
-      setToUserId(String(preset.toUserId));
       setAmount(preset.amountPaise ? String(paiseToRupees(preset.amountPaise)) : '');
       setPaymentMethod('UPI');
       setSettledAt(toInputDate());
       setNotes('');
     } else {
-      setFromUserId(members[0]?.userId ? String(members[0].userId) : '');
-      setToUserId(members[1]?.userId ? String(members[1].userId) : '');
+      setFromUserId(otherMembers[0]?.userId ? String(otherMembers[0].userId) : '');
       setAmount('');
       setPaymentMethod('UPI');
       setSettledAt(toInputDate());
@@ -55,8 +55,8 @@ export default function RoomSettleModal({
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    if (!fromUserId || !toUserId || fromUserId === toUserId) {
-      setError('Choose two different roommates for payer and receiver');
+    if (!fromUserId) {
+      setError('Select the roommate who paid you');
       return;
     }
     const amountPaise = rupeesToPaise(amount);
@@ -69,7 +69,7 @@ export default function RoomSettleModal({
     try {
       const payload = {
         fromUserId,
-        toUserId,
+        toUserId: String(user.id),
         amountPaise,
         paymentMethod,
         settledAt: `${settledAt}T12:00:00`,
@@ -83,7 +83,7 @@ export default function RoomSettleModal({
       onSettled?.();
       onClose?.();
     } catch (err) {
-      setError(getErrorMessage(err, 'Failed to record room settlement'));
+      setError(getErrorMessage(err, 'Failed to confirm payment'));
     } finally {
       setSaving(false);
     }
@@ -93,8 +93,8 @@ export default function RoomSettleModal({
     <Modal
       open={open}
       onClose={onClose}
-      title={isEditing ? 'Edit Room Settlement' : 'Record Room Payment'}
-      subtitle="Updates everyone's room balances immediately"
+      title={isEditing ? 'Edit Received Payment' : 'Confirm Payment Received'}
+      subtitle="Only the person receiving the money can mark a payment as done"
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && (
@@ -105,37 +105,39 @@ export default function RoomSettleModal({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Who Paid?</label>
-            <select
-              value={fromUserId}
-              onChange={(e) => setFromUserId(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold bg-white"
-            >
-              {members.map((m) => (
-                <option key={m.userId} value={m.userId}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Who Paid You?
+            </label>
+            {otherMembers.length === 0 ? (
+              <p className="text-xs text-slate-500 py-2">No other roommates in this room yet.</p>
+            ) : (
+              <select
+                value={fromUserId}
+                onChange={(e) => setFromUserId(e.target.value)}
+                className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold bg-white"
+              >
+                {otherMembers.map((m) => (
+                  <option key={m.userId} value={m.userId}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">Paid To Whom?</label>
-            <select
-              value={toUserId}
-              onChange={(e) => setToUserId(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold bg-white"
-            >
-              {members.map((m) => (
-                <option key={m.userId} value={m.userId}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">
+              Received By
+            </label>
+            <div className="w-full px-3 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800 text-sm font-bold">
+              {user?.name} (You)
+            </div>
           </div>
         </div>
 
         <div>
-          <label className="block text-xs font-semibold text-slate-700 mb-1">Amount (₹)</label>
+          <label className="block text-xs font-semibold text-slate-700 mb-1">
+            Amount Received (₹)
+          </label>
           <input
             type="number"
             inputMode="decimal"
@@ -183,7 +185,7 @@ export default function RoomSettleModal({
             type="text"
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            placeholder="e.g., GPay transfer"
+            placeholder="e.g., Received via GPay"
             className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-sm"
           />
         </div>
@@ -198,14 +200,13 @@ export default function RoomSettleModal({
           </button>
           <button
             type="submit"
-            disabled={saving}
-            className="w-full sm:w-auto px-5 py-2.5 sm:py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm cursor-pointer"
+            disabled={saving || otherMembers.length === 0}
+            className="w-full sm:w-auto px-5 py-2.5 sm:py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-sm font-semibold shadow-sm cursor-pointer"
           >
-            {saving ? 'Saving...' : isEditing ? 'Save Changes' : 'Confirm Settlement'}
+            {saving ? 'Saving...' : isEditing ? 'Save Changes' : 'Confirm Received'}
           </button>
         </div>
       </form>
     </Modal>
   );
 }
-

@@ -222,7 +222,7 @@ export default function RoomDetailPage() {
             }}
             className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-xs font-bold cursor-pointer"
           >
-            <HandCoins className="w-4 h-4 text-emerald-600" /> Settle Up
+            <HandCoins className="w-4 h-4 text-emerald-600" /> Record Received
           </button>
           {myRole === 'ADMIN' ? (
             <button
@@ -342,17 +342,23 @@ export default function RoomDetailPage() {
                       <span className="text-base font-extrabold text-slate-900">
                         {formatMoney(tr.amountPaise)}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingSettlement(null);
-                          setSettlePreset(tr);
-                          setSettleOpen(true);
-                        }}
-                        className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
-                      >
-                        Mark Paid
-                      </button>
+                      {String(tr.toUserId) === String(user?.id) ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingSettlement(null);
+                            setSettlePreset(tr);
+                            setSettleOpen(true);
+                          }}
+                          className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                        >
+                          Mark Received
+                        </button>
+                      ) : (
+                        <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 text-[11px] font-semibold">
+                          Only {tr.toUserName} can confirm
+                        </span>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -433,28 +439,34 @@ export default function RoomDetailPage() {
                         {st.notes ? ` • ${st.notes}` : ''}
                       </p>
                     </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingSettlement(st);
-                          setSettlePreset(null);
-                          setSettleOpen(true);
-                        }}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
-                        title="Edit payment"
-                      >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteSettlement(st)}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                        title="Delete payment"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
+                    {String(st.toUserId) === String(user?.id) ? (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingSettlement(st);
+                            setSettlePreset(null);
+                            setSettleOpen(true);
+                          }}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                          title="Edit payment"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSettlement(st)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                          title="Delete payment"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="text-[11px] font-semibold text-slate-400 shrink-0">
+                        Confirmed by {st.toUserName}
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>
