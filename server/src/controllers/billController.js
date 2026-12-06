@@ -252,7 +252,7 @@ export const deleteBill = asyncHandler(async (req, res) => {
 
   await Promise.all([
     SplitSession.deleteMany({ userId: req.user._id, billId: bill._id }),
-    Expense.deleteMany({ userId: req.user._id, billId: bill._id, sourceType: 'SPLIT_SHARE' }),
+    Expense.deleteMany({ billId: bill._id, sourceType: { $in: ['SPLIT_SHARE', 'ROOM_SPLIT_SHARE'] } }),
     bill.deleteOne(),
   ]);
 

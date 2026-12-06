@@ -41,6 +41,11 @@ const allocationSchema = new mongoose.Schema(
       ref: 'User',
       default: null,
     },
+    roomId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Room',
+      default: null,
+    },
     personName: {
       type: String,
       required: true,

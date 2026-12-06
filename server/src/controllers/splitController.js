@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import Bill from '../models/Bill.js';
 import Person from '../models/Person.js';
+import Room from '../models/Room.js';
 import SplitSession from '../models/SplitSession.js';
 import Expense from '../models/Expense.js';
 import { AppError, asyncHandler } from '../middleware/errorHandler.js';
@@ -27,6 +28,133 @@ export const createSplitSessionSchema = z.object({
   notes: z.string().trim().max(300).optional().default(''),
 });
 
+/**
+ * Resolves participant keys of three types:
+ *  - 'SELF'
+ *  - '<personObjectId>' (personal contact)
+ *  - 'ROOM:<roomId>:<memberUserId>' (roommate from a shared Room)
+ */
+async function buildParticipantMap({ user, participantKeys, itemUsages, customAllocations }) {
+  const personIds = new Set();
+  const roomRefs = []; // { key, roomId, memberUserId }
+  const roomIds = new Set();
+
+  const inspectKey = (k) => {
+    if (!k || k === 'SELF') return;
+    if (k.startsWith('ROOM:')) {
+      const parts = k.split(':');
+      if (parts.length === 3 && parts[1] && parts[2]) {
+        roomIds.add(parts[1]);
+        roomRefs.push({ key: k, roomId: parts[1], memberUserId: parts[2] });
+      }
+      return;
+    }
+    personIds.add(k);
+  };
+
+  (participantKeys || []).forEach(inspectKey);
+  (itemUsages || []).forEach((u) => (u.participantKeys || []).forEach(inspectKey));
+  (customAllocations || []).forEach((c) => inspectKey(c.participantKey));
+
+  const [peopleDocs, roomDocs] = await Promise.all([
+    personIds.size > 0
+      ? Person.find({ _id: { $in: [...personIds] }, userId: user._id }).lean()
+      : [],
+    roomIds.size > 0
+      ? Room.find({ _id: { $in: [...roomIds] }, 'members.userId': user._id }).lean()
+      : [],
+  ]);
+
+  const participantMap = new Map();
+  participantMap.set('SELF', {
+    isSelf: true,
+    personId: null,
+    memberUserId: user._id,
+    roomId: null,
+    personName: user.name || 'Me',
+  });
+
+  for (const p of peopleDocs) {
+    participantMap.set(p._id.toString(), {
+      isSelf: false,
+      personId: p._id,
+      memberUserId: null,
+      roomId: null,
+      personName: p.name,
+    });
+  }
+
+  const roomById = new Map(roomDocs.map((r) => [r._id.toString(), r]));
+  for (const ref of roomRefs) {
+    const room = roomById.get(ref.roomId);
+    if (!room) continue;
+    const member = room.members.find((m) => m.userId.toString() === ref.memberUserId);
+    if (!member) continue;
+    if (member.userId.toString() === user._id.toString()) continue;
+    participantMap.set(ref.key, {
+      isSelf: false,
+      personId: null,
+      memberUserId: member.userId,
+      roomId: room._id,
+      roomName: room.name,
+      personName: member.name,
+    });
+  }
+
+  return { participantMap, roomById };
+}
+
+async function syncSplitExpenses({ user, bill, session, roomById }) {
+  // Cleanly re-sync all synced expenses (self share + roommate shares) for this split session
+  await Expense.deleteMany({ splitSessionId: session._id });
+
+  const itemsText = session.itemUsages
+    .map((u) => `${u.itemName} ₹${(u.amountPaise / 100).toFixed(2)}`)
+    .join(', ');
+  const baseTitle = session.label ? `${bill.title} — ${session.label}` : bill.title;
+
+  const docs = [];
+  for (const alloc of session.allocations) {
+    if (alloc.shareAmountPaise <= 0) continue;
+
+    if (alloc.isSelf) {
+      docs.push({
+        userId: user._id,
+        title: session.label ? `${bill.title} — ${session.label}` : `${bill.title} (My split share)`,
+        category: bill.category || 'Groceries',
+        amountPaise: alloc.shareAmountPaise,
+        expenseDate: session.sessionDate,
+        sourceType: 'SPLIT_SHARE',
+        billId: bill._id,
+        splitSessionId: session._id,
+        notes: session.notes ? `${itemsText} | ${session.notes}` : itemsText,
+      });
+    } else if (alloc.roomId && alloc.memberUserId) {
+      const room = roomById.get(alloc.roomId.toString());
+      const roomName = room?.name || 'Shared Room';
+      docs.push({
+        userId: alloc.memberUserId,
+        title: `${baseTitle} (${roomName})`,
+        category: bill.category || 'Groceries',
+        amountPaise: alloc.shareAmountPaise,
+        expenseDate: session.sessionDate,
+        sourceType: 'ROOM_SPLIT_SHARE',
+        roomId: alloc.roomId,
+        roomName,
+        billId: bill._id,
+        splitSessionId: session._id,
+        notes: `${itemsText} | Paid by ${user.name}`,
+      });
+    }
+  }
+
+  if (docs.length > 0) {
+    await Expense.insertMany(docs);
+  }
+
+  return docs.find((d) => d.sourceType === 'SPLIT_SHARE') || null;
+}
+
 export const createSplitSession = asyncHandler(async (req, res) => {
   const bill = await Bill.findOne({ _id: req.params.id, userId: req.user._id });
   if (!bill) throw new AppError('Bill not found', 404);
@@ -42,7 +170,6 @@ export const createSplitSession = asyncHandler(async (req, res) => {
     throw new AppError('Invalid sessionDate', 400);
   }
 
-  // Validate item usages against bill items & remaining balances
   const itemById = new Map(bill.items.map((item) => [item._id.toString(), item]));
   const seenItemIds = new Set();
   const validatedUsages = [];
@@ -72,38 +199,12 @@ export const createSplitSession = asyncHandler(async (req, res) => {
     });
   }
 
-  // Gather all referenced non-SELF person IDs and verify ownership
-  const referencedPersonIds = new Set();
-  const collectKeys = (keys = []) => {
-    for (const k of keys) {
-      if (k !== 'SELF') referencedPersonIds.add(k);
-    }
-  };
-  collectKeys(participantKeys);
-  validatedUsages.forEach((u) => collectKeys(u.participantKeys));
-  customAllocations.forEach((c) => {
-    if (c.participantKey !== 'SELF') referencedPersonIds.add(c.participantKey);
+  const { participantMap, roomById } = await buildParticipantMap({
+    user: req.user,
+    participantKeys,
+    itemUsages: validatedUsages,
+    customAllocations,
   });
-
-  const personIdList = [...referencedPersonIds];
-  const peopleDocs =
-    personIdList.length > 0
-      ? await Person.find({ _id: { $in: personIdList }, userId: req.user._id }).lean()
-      : [];
-
-  const participantMap = new Map();
-  participantMap.set('SELF', {
-    isSelf: true,
-    personId: null,
-    personName: req.user.name || 'Me',
-  });
-  for (const p of peopleDocs) {
-    participantMap.set(p._id.toString(), {
-      isSelf: false,
-      personId: p._id,
-      personName: p.name,
-    });
-  }
 
   const { totalAmountPaise, normalizedUsages, allocations } = computeSplitAllocations({
     splitMode,
@@ -113,7 +214,6 @@ export const createSplitSession = asyncHandler(async (req, res) => {
     participantMap,
   });
 
-  // Apply item usage deductions to the bill
   for (const u of normalizedUsages) {
     const billItem = itemById.get(u.billItemId.toString());
     billItem.usedAmountPaise += u.amountPaise;
@@ -123,6 +223,9 @@ export const createSplitSession = asyncHandler(async (req, res) => {
 
   const session = await SplitSession.create({
     userId: req.user._id,
+    paidByUserId: req.user._id,
+    paidByName: req.user.name || 'Me',
+    createdBy: req.user._id,
     billId: bill._id,
     sessionDate: parsedDate,
     label,
@@ -133,27 +236,12 @@ export const createSplitSession = asyncHandler(async (req, res) => {
     notes,
   });
 
-  // Sync user's own share into Expenses so Daily/Weekly/Monthly/Yearly analytics stay accurate
-  let syncedExpense = null;
-  const selfAllocation = allocations.find((a) => a.isSelf && a.shareAmountPaise > 0);
-  if (selfAllocation) {
-    const itemsText = normalizedUsages
-      .map((u) => `${u.itemName} ₹${(u.amountPaise / 100).toFixed(2)}`)
-      .join(', ');
-    const expenseTitle = label ? `${bill.title} — ${label}` : `${bill.title} (My split share)`;
-
-    syncedExpense = await Expense.create({
-      userId: req.user._id,
-      title: expenseTitle,
-      category: bill.category || 'Groceries',
-      amountPaise: selfAllocation.shareAmountPaise,
-      expenseDate: parsedDate,
-      sourceType: 'SPLIT_SHARE',
-      billId: bill._id,
-      splitSessionId: session._id,
-      notes: notes ? `${itemsText} | ${notes}` : itemsText,
-    });
-  }
+  const syncedExpense = await syncSplitExpenses({
+    user: req.user,
+    bill,
+    session,
+    roomById,
+  });
 
   res.status(201).json({ bill, session, syncedExpense });
 });
@@ -177,7 +265,6 @@ export const updateSplitSession = asyncHandler(async (req, res) => {
     throw new AppError('Invalid sessionDate', 400);
   }
 
-  // Build map of old usages from this session so available remaining includes them
   const oldUsageByItemId = new Map(
     session.itemUsages.map((u) => [u.billItemId.toString(), u.amountPaise])
   );
@@ -212,37 +299,12 @@ export const updateSplitSession = asyncHandler(async (req, res) => {
     });
   }
 
-  const referencedPersonIds = new Set();
-  const collectKeys = (keys = []) => {
-    for (const k of keys) {
-      if (k !== 'SELF') referencedPersonIds.add(k);
-    }
-  };
-  collectKeys(participantKeys);
-  validatedUsages.forEach((u) => collectKeys(u.participantKeys));
-  customAllocations.forEach((c) => {
-    if (c.participantKey !== 'SELF') referencedPersonIds.add(c.participantKey);
+  const { participantMap, roomById } = await buildParticipantMap({
+    user: req.user,
+    participantKeys,
+    itemUsages: validatedUsages,
+    customAllocations,
   });
-
-  const personIdList = [...referencedPersonIds];
-  const peopleDocs =
-    personIdList.length > 0
-      ? await Person.find({ _id: { $in: personIdList }, userId: req.user._id }).lean()
-      : [];
-
-  const participantMap = new Map();
-  participantMap.set('SELF', {
-    isSelf: true,
-    personId: null,
-    personName: req.user.name || 'Me',
-  });
-  for (const p of peopleDocs) {
-    participantMap.set(p._id.toString(), {
-      isSelf: false,
-      personId: p._id,
-      personName: p.name,
-    });
-  }
 
   const { totalAmountPaise, normalizedUsages, allocations } = computeSplitAllocations({
     splitMode,
@@ -252,7 +314,6 @@ export const updateSplitSession = asyncHandler(async (req, res) => {
     participantMap,
   });
 
-  // Restore old usages, then apply new usages
   for (const [itemId, oldPaise] of oldUsageByItemId.entries()) {
     const billItem = itemById.get(itemId);
     if (billItem) {
@@ -269,6 +330,8 @@ export const updateSplitSession = asyncHandler(async (req, res) => {
   bill.recalculateTotals();
   await bill.save();
 
+  session.paidByUserId = req.user._id;
+  session.paidByName = req.user.name || 'Me';
   session.sessionDate = parsedDate;
   session.label = label;
   session.splitMode = splitMode;
@@ -278,43 +341,12 @@ export const updateSplitSession = asyncHandler(async (req, res) => {
   session.notes = notes;
   await session.save();
 
-  // Sync linked self-share Expense
-  const selfAllocation = allocations.find((a) => a.isSelf && a.shareAmountPaise > 0);
-  const existingExpense = await Expense.findOne({
-    userId: req.user._id,
-    splitSessionId: session._id,
+  await syncSplitExpenses({
+    user: req.user,
+    bill,
+    session,
+    roomById,
   });
-
-  if (selfAllocation) {
-    const itemsText = normalizedUsages
-      .map((u) => `${u.itemName} ₹${(u.amountPaise / 100).toFixed(2)}`)
-      .join(', ');
-    const expenseTitle = label ? `${bill.title} — ${label}` : `${bill.title} (My split share)`;
-    const expenseNotes = notes ? `${itemsText} | ${notes}` : itemsText;
-
-    if (existingExpense) {
-      existingExpense.title = expenseTitle;
-      existingExpense.category = bill.category || 'Groceries';
-      existingExpense.amountPaise = selfAllocation.shareAmountPaise;
-      existingExpense.expenseDate = parsedDate;
-      existingExpense.notes = expenseNotes;
-      await existingExpense.save();
-    } else {
-      await Expense.create({
-        userId: req.user._id,
-        title: expenseTitle,
-        category: bill.category || 'Groceries',
-        amountPaise: selfAllocation.shareAmountPaise,
-        expenseDate: parsedDate,
-        sourceType: 'SPLIT_SHARE',
-        billId: bill._id,
-        splitSessionId: session._id,
-        notes: expenseNotes,
-      });
-    }
-  } else if (existingExpense) {
-    await existingExpense.deleteOne();
-  }
 
   res.json({ bill, session });
 });
@@ -330,7 +362,6 @@ export const deleteSplitSession = asyncHandler(async (req, res) => {
   if (!bill) throw new AppError('Bill not found', 404);
   if (!session) throw new AppError('Split session not found', 404);
 
-  // Restore used amounts back to the bill items
   const itemById = new Map(bill.items.map((item) => [item._id.toString(), item]));
   for (const usage of session.itemUsages) {
     const billItem = itemById.get(usage.billItemId.toString());
@@ -343,10 +374,9 @@ export const deleteSplitSession = asyncHandler(async (req, res) => {
   await bill.save();
 
   await Promise.all([
-    Expense.deleteMany({ userId: req.user._id, splitSessionId: session._id }),
+    Expense.deleteMany({ splitSessionId: session._id }),
     session.deleteOne(),
   ]);
 
   res.json({ message: 'Split session undone and bill balances restored', bill });
 });
-

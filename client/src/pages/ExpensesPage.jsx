@@ -103,11 +103,10 @@ export default function ExpensesPage() {
                 key={p.id}
                 type="button"
                 onClick={() => setPeriod(p.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer flex-1 sm:flex-initial ${
-                  period === p.id
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer flex-1 sm:flex-initial ${period === p.id
                     ? 'bg-white text-emerald-700 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
-                }`}
+                  }`}
               >
                 {p.label}
               </button>
@@ -180,13 +179,12 @@ export default function ExpensesPage() {
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-sm font-bold text-slate-900 truncate">{exp.title}</span>
                     <span
-                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                        exp.sourceType === 'ROOM_SPLIT_SHARE'
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${exp.sourceType === 'ROOM_SPLIT_SHARE'
                           ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
                           : exp.sourceType === 'SPLIT_SHARE'
                             ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                             : 'bg-slate-100 text-slate-600'
-                      }`}
+                        }`}
                     >
                       {exp.sourceType === 'ROOM_SPLIT_SHARE'
                         ? `Room: ${exp.roomName || 'Shared'}`
@@ -208,12 +206,8 @@ export default function ExpensesPage() {
 
                   {exp.sourceType === 'ROOM_SPLIT_SHARE' && exp.roomId ? (
                     <Link
-                      to={
-                        exp.billId
-                          ? `/rooms/${exp.roomId}/bills/${exp.billId}`
-                          : `/rooms/${exp.roomId}`
-                      }
-                      title="Open in Room"
+                      to={`/rooms/${exp.roomId}`}
+                      title="Open Room Balances"
                       className="p-1.5 rounded-lg text-indigo-600 hover:bg-indigo-50"
                     >
                       <ExternalLink className="w-4 h-4" />

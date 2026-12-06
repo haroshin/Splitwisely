@@ -8,7 +8,7 @@ import Expense from '../models/Expense.js';
 import RoomSettlement from '../models/RoomSettlement.js';
 import { AppError, asyncHandler } from '../middleware/errorHandler.js';
 import { computeSplitAllocations } from '../services/splitCalculator.js';
-import { computeRoomBalances } from '../services/roomBalanceService.js';
+import { computeMyRoomBalances } from '../services/roomBalanceService.js';
 
 const ROOM_PREFIXES = {
   HOSTEL: 'HSTL',
@@ -189,21 +189,7 @@ export const listRooms = asyncHandler(async (req, res) => {
 
   const enriched = await Promise.all(
     rooms.map(async (room) => {
-      const [balData, openBillsAgg] = await Promise.all([
-        computeRoomBalances(room),
-        Bill.aggregate([
-          { $match: { roomId: room._id, status: 'OPEN' } },
-          {
-            $group: {
-              _id: null,
-              count: { $sum: 1 },
-              remainingPaise: { $sum: '$remainingAmountPaise' },
-            },
-          },
-        ]),
-      ]);
-
-      const myBal = balData.memberBalances.find((m) => m.userId === uidStr);
+      const balData = await computeMyRoomBalances(room, req.user._id);
       return {
         _id: room._id,
         name: room.name,
@@ -213,11 +199,11 @@ export const listRooms = asyncHandler(async (req, res) => {
         memberCount: room.members.length,
         members: room.members,
         myRole: room.members.find((m) => m.userId.toString() === uidStr)?.role || 'MEMBER',
-        myNetBalancePaise: myBal?.netBalancePaise || 0,
-        totalRoomSpendPaise: balData.totalRoomSpendPaise,
-        openBillsCount: openBillsAgg[0]?.count || 0,
-        openBillsRemainingPaise: openBillsAgg[0]?.remainingPaise || 0,
-        pendingTransfersCount: balData.suggestedTransfers.length,
+        totalOwedToMePaise: balData.totals.totalOwedToMePaise,
+        totalINeedToPayPaise: balData.totals.totalINeedToPayPaise,
+        myNetBalancePaise: balData.totals.netBalancePaise,
+        owedToMeCount: balData.owedToMe.length,
+        iNeedToPayCount: balData.iNeedToPay.length,
         updatedAt: room.updatedAt,
       };
     })
@@ -283,39 +269,16 @@ export const joinRoom = asyncHandler(async (req, res) => {
 
 export const getRoomDetail = asyncHandler(async (req, res) => {
   const { room, member } = await requireRoomMember(req.params.roomId, req.user._id);
-
-  const [balData, bills] = await Promise.all([
-    computeRoomBalances(room),
-    Bill.find({ roomId: room._id }).sort({ purchaseDate: -1, createdAt: -1 }).lean(),
-  ]);
-
-  const billIds = bills.map((b) => b._id);
-  const sessionCounts = await SplitSession.aggregate([
-    { $match: { roomId: room._id, billId: { $in: billIds } } },
-    { $group: { _id: '$billId', count: { $sum: 1 } } },
-  ]);
-  const countMap = new Map(sessionCounts.map((s) => [s._id.toString(), s.count]));
-  const billTitleMap = new Map(bills.map((b) => [b._id.toString(), b.title]));
-
-  const enrichedBills = bills.map((b) => ({
-    ...b,
-    splitSessionCount: countMap.get(b._id.toString()) || 0,
-  }));
-
-  const enrichedSessions = balData.sessions.map((s) => ({
-    ...s,
-    billTitle: billTitleMap.get(s.billId.toString()) || 'Bill',
-  }));
+  const balData = await computeMyRoomBalances(room, req.user._id);
 
   res.json({
     room: room.toSafeJSON(),
     myRole: member.role,
-    totalRoomSpendPaise: balData.totalRoomSpendPaise,
-    memberBalances: balData.memberBalances,
-    suggestedTransfers: balData.suggestedTransfers,
-    bills: enrichedBills,
-    sessions: enrichedSessions,
-    settlements: balData.settlements,
+    totals: balData.totals,
+    owedToMe: balData.owedToMe,
+    iNeedToPay: balData.iNeedToPay,
+    settledMembers: balData.settledMembers,
+    mySettlements: balData.mySettlements,
     shareSummaryText: balData.shareSummaryText,
   });
 });

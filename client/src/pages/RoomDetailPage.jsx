@@ -2,9 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
-  ArrowRight,
-  Plus,
-  Split,
   Settings,
   LogOut,
   Copy,
@@ -12,18 +9,18 @@ import {
   HandCoins,
   Pencil,
   Trash2,
-  Undo2,
   Users,
-  Clock,
-  CheckCircle2,
   UserMinus,
+  ChevronDown,
+  ChevronUp,
+  Split,
+  ArrowDownLeft,
+  ArrowUpRight,
 } from 'lucide-react';
 import { roomsApi, getErrorMessage } from '../api/client';
 import { formatDateShort, formatMoney, getInitials } from '../utils/currency';
 import { useAuth } from '../context/AuthContext';
 import RoomSettingsModal from '../components/rooms/RoomSettingsModal';
-import RoomBillModal from '../components/rooms/RoomBillModal';
-import RoomSplitModal from '../components/rooms/RoomSplitModal';
 import RoomSettleModal from '../components/rooms/RoomSettleModal';
 
 export default function RoomDetailPage() {
@@ -34,17 +31,13 @@ export default function RoomDetailPage() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [tab, setTab] = useState('BALANCES'); // BALANCES | BILLS | ACTIVITY | MEMBERS
-  const [billFilter, setBillFilter] = useState('OPEN'); // OPEN | COMPLETED
+  const [tab, setTab] = useState('BALANCES'); // BALANCES | MEMBERS
+  const [expandedUserId, setExpandedUserId] = useState(null);
 
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [billModalOpen, setBillModalOpen] = useState(false);
-  const [editingBill, setEditingBill] = useState(null);
-  const [splitTargetBill, setSplitTargetBill] = useState(null);
-  const [editingSession, setEditingSession] = useState(null);
   const [settleOpen, setSettleOpen] = useState(false);
   const [settlePreset, setSettlePreset] = useState(null);
   const [editingSettlement, setEditingSettlement] = useState(null);
@@ -105,32 +98,6 @@ export default function RoomDetailPage() {
     }
   };
 
-  const handleDeleteBill = async (bill) => {
-    if (
-      !window.confirm(
-        `Delete room bill "${bill.title}" and all its splits? Room balances and synced member expenses will recalculate.`
-      )
-    ) {
-      return;
-    }
-    try {
-      await roomsApi.deleteBill(roomId, bill._id);
-      loadRoom();
-    } catch (err) {
-      alert(getErrorMessage(err, 'Could not delete bill'));
-    }
-  };
-
-  const handleUndoSession = async (s) => {
-    if (!window.confirm(`Undo this split (${formatMoney(s.totalAmountPaise)})?`)) return;
-    try {
-      await roomsApi.undoSplit(roomId, s.billId, s._id);
-      loadRoom();
-    } catch (err) {
-      alert(getErrorMessage(err, 'Could not undo split'));
-    }
-  };
-
   const handleDeleteSettlement = async (st) => {
     if (!window.confirm(`Delete settlement of ${formatMoney(st.amountPaise)}?`)) return;
     try {
@@ -159,20 +126,17 @@ export default function RoomDetailPage() {
   const {
     room,
     myRole,
-    totalRoomSpendPaise,
-    memberBalances,
-    suggestedTransfers,
-    bills,
-    sessions,
-    settlements,
+    totals,
+    owedToMe,
+    iNeedToPay,
+    settledMembers,
+    mySettlements,
     shareSummaryText,
   } = data;
 
-  const openBills = bills.filter((b) => b.status === 'OPEN');
-  const completedBills = bills.filter((b) => b.status !== 'OPEN');
-  const shownBills = billFilter === 'OPEN' ? openBills : completedBills;
-
-  const myBal = memberBalances.find((m) => m.userId === user?.id)?.netBalancePaise || 0;
+  const toggleExpand = (uid) => {
+    setExpandedUserId((prev) => (prev === uid ? null : uid));
+  };
 
   return (
     <div className="space-y-5">
@@ -195,7 +159,11 @@ export default function RoomDetailPage() {
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 font-mono text-xs font-bold cursor-pointer"
               title="Copy Room Invite"
             >
-              {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedCode ? (
+                <Check className="w-3.5 h-3.5 text-emerald-600" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
               {room.inviteCode}
             </button>
           </div>
@@ -206,29 +174,19 @@ export default function RoomDetailPage() {
           <button
             type="button"
             onClick={() => {
-              setEditingBill(null);
-              setBillModalOpen(true);
-            }}
-            className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow-sm cursor-pointer"
-          >
-            <Plus className="w-4 h-4" /> New Room Bill
-          </button>
-          <button
-            type="button"
-            onClick={() => {
               setEditingSettlement(null);
               setSettlePreset(null);
               setSettleOpen(true);
             }}
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-xs font-bold cursor-pointer"
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm cursor-pointer"
           >
-            <HandCoins className="w-4 h-4 text-emerald-600" /> Record Received
+            <HandCoins className="w-4 h-4" /> Record Received
           </button>
           {myRole === 'ADMIN' ? (
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs font-semibold cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
             >
               <Settings className="w-4 h-4" /> Settings
             </button>
@@ -236,7 +194,7 @@ export default function RoomDetailPage() {
             <button
               type="button"
               onClick={handleLeave}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 hover:bg-rose-50 hover:text-rose-600 text-slate-600 text-xs font-semibold cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:text-rose-600 text-slate-600 text-xs font-semibold cursor-pointer"
             >
               <LogOut className="w-4 h-4" /> Leave
             </button>
@@ -244,67 +202,321 @@ export default function RoomDetailPage() {
         </div>
       </div>
 
-      {/* KPI Strip */}
+      {/* Personal KPI Strip */}
       <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
         <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4">
-          <span className="text-[11px] sm:text-xs font-semibold text-slate-400">Your Net</span>
+          <span className="text-[11px] sm:text-xs font-semibold text-slate-400">Owed to You</span>
+          <p className="text-base sm:text-2xl font-extrabold text-emerald-700 mt-1 truncate">
+            {formatMoney(totals.totalOwedToMePaise)}
+          </p>
+        </div>
+        <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4">
+          <span className="text-[11px] sm:text-xs font-semibold text-slate-400">Need to Pay</span>
+          <p className="text-base sm:text-2xl font-extrabold text-rose-600 mt-1 truncate">
+            {formatMoney(totals.totalINeedToPayPaise)}
+          </p>
+        </div>
+        <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4">
+          <span className="text-[11px] sm:text-xs font-semibold text-slate-400">Net Balance</span>
           <p
             className={`text-base sm:text-2xl font-extrabold mt-1 truncate ${
-              myBal > 0 ? 'text-emerald-700' : myBal < 0 ? 'text-rose-600' : 'text-slate-700'
+              totals.netBalancePaise > 0
+                ? 'text-emerald-700'
+                : totals.netBalancePaise < 0
+                  ? 'text-rose-600'
+                  : 'text-slate-700'
             }`}
           >
-            {myBal > 0 ? `+${formatMoney(myBal)}` : myBal < 0 ? `-${formatMoney(-myBal)}` : 'Settled'}
-          </p>
-        </div>
-        <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4">
-          <span className="text-[11px] sm:text-xs font-semibold text-slate-400">Room Spend</span>
-          <p className="text-base sm:text-2xl font-extrabold text-slate-900 mt-1 truncate">
-            {formatMoney(totalRoomSpendPaise)}
-          </p>
-        </div>
-        <div className="bg-white rounded-2xl border border-slate-200 p-3 sm:p-4">
-          <span className="text-[11px] sm:text-xs font-semibold text-slate-400">Active Bills</span>
-          <p className="text-base sm:text-2xl font-extrabold text-amber-700 mt-1 truncate">
-            {openBills.length}
+            {totals.netBalancePaise > 0
+              ? `+${formatMoney(totals.netBalancePaise)}`
+              : totals.netBalancePaise < 0
+                ? `-${formatMoney(-totals.netBalancePaise)}`
+                : 'Settled'}
           </p>
         </div>
       </div>
 
-      {/* Tabs */}
-      <div className="bg-white rounded-2xl border border-slate-200 p-1.5 grid grid-cols-4 gap-1">
-        {[
-          { id: 'BALANCES', label: 'Balances' },
-          { id: 'BILLS', label: `Bills (${openBills.length})` },
-          { id: 'ACTIVITY', label: 'Splits' },
-          { id: 'MEMBERS', label: `Members (${room.members.length})` },
-        ].map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            className={`py-2 px-1 sm:px-3 rounded-xl text-[11px] sm:text-xs font-bold transition-all cursor-pointer truncate ${
-              tab === t.id
-                ? 'bg-emerald-600 text-white shadow-xs'
-                : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
+      {/* Simple 2-Tab Bar */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-1.5 grid grid-cols-2 gap-1">
+        <button
+          type="button"
+          onClick={() => setTab('BALANCES')}
+          className={`py-2 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            tab === 'BALANCES'
+              ? 'bg-emerald-600 text-white shadow-xs'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          My Balances ({owedToMe.length + iNeedToPay.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('MEMBERS')}
+          className={`py-2 px-3 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            tab === 'MEMBERS'
+              ? 'bg-emerald-600 text-white shadow-xs'
+              : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          Members &amp; Invite ({room.members.length})
+        </button>
       </div>
 
-      {/* TAB 1: BALANCES ("WHO PAYS WHOM") */}
       {tab === 'BALANCES' && (
         <div className="space-y-5">
-          {/* Simplified Transfers */}
+          {/* Quick Tip linking back to Bills & Splitter */}
+          <div className="rounded-2xl bg-indigo-50/70 border border-indigo-100 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <p className="text-xs text-indigo-900">
+              Split your bills as usual in <strong>Bills &amp; Splitter</strong> and tap your{' '}
+              <strong>{room.name}</strong> roommates — balances update here automatically!
+            </p>
+            <Link
+              to="/bills"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shrink-0"
+            >
+              <Split className="w-3.5 h-3.5" /> Go to Bills &amp; Splitter
+            </Link>
+          </div>
+
+          {/* SECTION 1: PEOPLE WHO OWE YOU */}
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-            <div className="px-4 sm:px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-base font-bold text-slate-900">Who Needs to Pay Whom</h2>
-                <p className="text-xs text-slate-500">
-                  Automatically simplified to the fewest payments across all roommates
-                </p>
+            <div className="px-4 sm:px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                  <ArrowDownLeft className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    People Who Owe You ({owedToMe.length})
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Tap &ldquo;Mark Received&rdquo; once they pay you back
+                  </p>
+                </div>
               </div>
+              <span className="text-sm font-extrabold text-emerald-700">
+                {formatMoney(totals.totalOwedToMePaise)}
+              </span>
+            </div>
+
+            {owedToMe.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-400">
+                Nobody owes you money in this room right now.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {owedToMe.map((person) => {
+                  const isOpen = expandedUserId === person.userId;
+                  return (
+                    <div key={person.userId} className="px-4 sm:px-5 py-3.5">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <button
+                          type="button"
+                          onClick={() => toggleExpand(person.userId)}
+                          className="flex items-center gap-3 text-left min-w-0 cursor-pointer"
+                        >
+                          <div className="w-10 h-10 rounded-full bg-emerald-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                            {getInitials(person.name)}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-sm font-extrabold text-slate-900 truncate">
+                                {person.name}
+                              </span>
+                              {isOpen ? (
+                                <ChevronUp className="w-4 h-4 text-slate-400" />
+                              ) : (
+                                <ChevronDown className="w-4 h-4 text-slate-400" />
+                              )}
+                            </div>
+                            <p className="text-xs text-emerald-700 font-semibold">
+                              Owes you {formatMoney(person.amountPaise)}
+                            </p>
+                          </div>
+                        </button>
+
+                        <div className="flex items-center justify-between sm:justify-end gap-3">
+                          <span className="text-lg font-extrabold text-emerald-700">
+                            {formatMoney(person.amountPaise)}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingSettlement(null);
+                              setSettlePreset({
+                                fromUserId: person.userId,
+                                toUserId: user.id,
+                                amountPaise: person.amountPaise,
+                              });
+                              setSettleOpen(true);
+                            }}
+                            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+                          >
+                            Mark Received
+                          </button>
+                        </div>
+                      </div>
+
+                      {isOpen && person.entries.length > 0 && (
+                        <div className="mt-3 pl-0 sm:pl-13 space-y-1.5">
+                          {person.entries.map((e, i) => (
+                            <div
+                              key={i}
+                              className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <p className="font-semibold text-slate-800 truncate">
+                                  {e.billTitle}
+                                  {e.label ? ` — ${e.label}` : ''}
+                                </p>
+                                <p className="text-[11px] text-slate-500 truncate">
+                                  {formatDateShort(e.date)} • {e.itemsSummary}
+                                </p>
+                              </div>
+                              <span
+                                className={`font-extrabold shrink-0 ${
+                                  e.type === 'THEY_OWE_ME' ? 'text-emerald-700' : 'text-rose-600'
+                                }`}
+                              >
+                                {e.type === 'THEY_OWE_ME' ? '+' : '-'}
+                                {formatMoney(e.amountPaise)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* SECTION 2: PEOPLE YOU NEED TO PAY */}
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+            <div className="px-4 sm:px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center">
+                  <ArrowUpRight className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-slate-900">
+                    People You Need to Pay ({iNeedToPay.length})
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Once you pay them, they mark it received from their account
+                  </p>
+                </div>
+              </div>
+              <span className="text-sm font-extrabold text-rose-600">
+                {formatMoney(totals.totalINeedToPayPaise)}
+              </span>
+            </div>
+
+            {iNeedToPay.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-400">
+                You don&apos;t owe anyone in this room right now!
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {iNeedToPay.map((person) => {
+                  const isOpen = expandedUserId === person.userId;
+                  return (
+                    <div key={person.userId} className="px-4 sm:px-5 py-3.5">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <button
+                          type="button"
+                          onClick={() => toggleExpand(person.userId)}
+                          className="flex items-center gap-3 text-left min-w-0 cursor-pointer"
+                        >
+                          <div className="w-10 h-10 rounded-full bg-rose-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                            {getInitials(person.name)}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-sm font-extrabold text-slate-900 truncate">
+                                {person.name}
+                              </span>
+                              {isOpen ? (
+                                <ChevronUp className="w-4 h-4 text-slate-400" />
+                              ) : (
+                                <ChevronDown className="w-4 h-4 text-slate-400" />
+                              )}
+                            </div>
+                            <p className="text-xs text-rose-600 font-semibold">
+                              You need to pay {formatMoney(person.amountPaise)}
+                            </p>
+                          </div>
+                        </button>
+
+                        <div className="flex items-center justify-between sm:justify-end gap-3">
+                          <span className="text-lg font-extrabold text-rose-600">
+                            {formatMoney(person.amountPaise)}
+                          </span>
+                          <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 text-[11px] font-semibold">
+                            Only {person.name} can confirm
+                          </span>
+                        </div>
+                      </div>
+
+                      {isOpen && person.entries.length > 0 && (
+                        <div className="mt-3 pl-0 sm:pl-13 space-y-1.5">
+                          {person.entries.map((e, i) => (
+                            <div
+                              key={i}
+                              className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <p className="font-semibold text-slate-800 truncate">
+                                  {e.billTitle}
+                                  {e.label ? ` — ${e.label}` : ''}
+                                </p>
+                                <p className="text-[11px] text-slate-500 truncate">
+                                  {formatDateShort(e.date)} • {e.itemsSummary}
+                                </p>
+                              </div>
+                              <span
+                                className={`font-extrabold shrink-0 ${
+                                  e.type === 'THEY_OWE_ME' ? 'text-emerald-700' : 'text-rose-600'
+                                }`}
+                              >
+                                {e.type === 'THEY_OWE_ME' ? '+' : '-'}
+                                {formatMoney(e.amountPaise)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Settled Roommates */}
+          {settledMembers.length > 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200 px-4 sm:px-5 py-3.5 flex items-center justify-between flex-wrap gap-2">
+              <span className="text-xs font-bold text-slate-500">All Settled Up With:</span>
+              <div className="flex flex-wrap gap-1.5">
+                {settledMembers.map((m) => (
+                  <span
+                    key={m.userId}
+                    className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600"
+                  >
+                    {m.name} (₹0)
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* My Payment History */}
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+            <div className="px-4 sm:px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-slate-900">
+                My Payment History ({mySettlements.length})
+              </h2>
               <button
                 type="button"
                 onClick={handleCopySummary}
@@ -316,438 +528,91 @@ export default function RoomDetailPage() {
                   </>
                 ) : (
                   <>
-                    <Copy className="w-3.5 h-3.5" /> Copy WhatsApp Summary
+                    <Copy className="w-3.5 h-3.5" /> Copy Summary
                   </>
                 )}
               </button>
             </div>
-
-            {suggestedTransfers.length === 0 ? (
-              <div className="py-10 text-center text-sm text-emerald-700 font-semibold">
-                All settled up! Nobody owes anything right now.
+            {mySettlements.length === 0 ? (
+              <div className="py-8 text-center text-xs text-slate-400">
+                No confirmed payments yet.
               </div>
             ) : (
               <div className="divide-y divide-slate-100">
-                {suggestedTransfers.map((tr, idx) => (
-                  <div
-                    key={idx}
-                    className="px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                  >
-                    <div className="flex items-center gap-2.5 flex-wrap text-sm">
-                      <span className="font-extrabold text-rose-700">{tr.fromUserName}</span>
-                      <span className="text-xs text-slate-400 font-semibold">pays</span>
-                      <span className="font-extrabold text-emerald-700">{tr.toUserName}</span>
-                    </div>
-                    <div className="flex items-center justify-between sm:justify-end gap-3">
-                      <span className="text-base font-extrabold text-slate-900">
-                        {formatMoney(tr.amountPaise)}
-                      </span>
-                      {String(tr.toUserId) === String(user?.id) ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingSettlement(null);
-                            setSettlePreset(tr);
-                            setSettleOpen(true);
-                          }}
-                          className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
-                        >
-                          Mark Received
-                        </button>
-                      ) : (
-                        <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 text-[11px] font-semibold">
-                          Only {tr.toUserName} can confirm
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Member Standings */}
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-            <div className="px-4 sm:px-5 py-4 border-b border-slate-100">
-              <h2 className="text-base font-bold text-slate-900">Member Standings</h2>
-            </div>
-            <div className="divide-y divide-slate-100">
-              {memberBalances.map((m) => (
-                <div
-                  key={m.userId}
-                  className="px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="w-9 h-9 rounded-full bg-indigo-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
-                      {getInitials(m.name)}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold text-slate-900 truncate">
-                        {m.name} {m.userId === user?.id && <span className="text-emerald-600">(You)</span>}
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        Paid: {formatMoney(m.totalPaidPaise)} • Share: {formatMoney(m.totalConsumedPaise)}
-                      </p>
-                    </div>
-                  </div>
-
-                  <span
-                    className={`text-sm font-extrabold self-end sm:self-center ${
-                      m.netBalancePaise > 0
-                        ? 'text-emerald-700'
-                        : m.netBalancePaise < 0
-                          ? 'text-rose-600'
-                          : 'text-slate-400'
-                    }`}
-                  >
-                    {m.netBalancePaise > 0
-                      ? `Gets back ${formatMoney(m.netBalancePaise)}`
-                      : m.netBalancePaise < 0
-                        ? `Owes ${formatMoney(-m.netBalancePaise)}`
-                        : 'Settled'}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Settlements History */}
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-            <div className="px-4 sm:px-5 py-4 border-b border-slate-100">
-              <h2 className="text-base font-bold text-slate-900">
-                Recorded Room Payments ({settlements.length})
-              </h2>
-            </div>
-            {settlements.length === 0 ? (
-              <div className="py-8 text-center text-sm text-slate-400">
-                No settlements recorded in this room yet.
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-100">
-                {settlements.map((st) => (
-                  <div
-                    key={st._id}
-                    className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-bold text-slate-900">
-                        {st.fromUserName} → {st.toUserName}{' '}
-                        <span className="text-emerald-700">{formatMoney(st.amountPaise)}</span>
-                      </p>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        {st.paymentMethod} • {formatDateShort(st.settledAt)}
-                        {st.notes ? ` • ${st.notes}` : ''}
-                      </p>
-                    </div>
-                    {String(st.toUserId) === String(user?.id) ? (
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingSettlement(st);
-                            setSettlePreset(null);
-                            setSettleOpen(true);
-                          }}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
-                          title="Edit payment"
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteSettlement(st)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                          title="Delete payment"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    ) : (
-                      <span className="text-[11px] font-semibold text-slate-400 shrink-0">
-                        Confirmed by {st.toUserName}
-                      </span>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Shareable Text Preview */}
-          <div className="bg-slate-900 text-slate-100 rounded-2xl p-4 sm:p-5">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
-                WhatsApp Group Summary
-              </span>
-              <button
-                type="button"
-                onClick={handleCopySummary}
-                className="text-xs font-bold text-emerald-300 hover:text-emerald-200 cursor-pointer"
-              >
-                {copiedSummary ? 'Copied!' : 'Copy text'}
-              </button>
-            </div>
-            <pre className="text-xs font-mono whitespace-pre-wrap break-words text-slate-300 leading-relaxed">
-              {shareSummaryText}
-            </pre>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 2: BILLS & SPLITTER */}
-      {tab === 'BILLS' && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-2 sm:inline-flex rounded-xl bg-white border border-slate-200 p-1">
-            <button
-              type="button"
-              onClick={() => setBillFilter('OPEN')}
-              className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${
-                billFilter === 'OPEN' ? 'bg-emerald-50 text-emerald-700' : 'text-slate-600'
-              }`}
-            >
-              <Clock className="w-3.5 h-3.5" /> Active ({openBills.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setBillFilter('COMPLETED')}
-              className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold cursor-pointer ${
-                billFilter === 'COMPLETED' ? 'bg-emerald-50 text-emerald-700' : 'text-slate-600'
-              }`}
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" /> Completed ({completedBills.length})
-            </button>
-          </div>
-
-          {shownBills.length === 0 ? (
-            <div className="bg-white rounded-2xl border border-dashed border-slate-300 py-12 text-center text-sm text-slate-400">
-              {billFilter === 'OPEN'
-                ? 'No active room bills yet. Click "+ New Room Bill" to add shared groceries or supplies.'
-                : 'No completed room bills yet.'}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {shownBills.map((bill) => {
-                const pct = bill.totalAmountPaise
-                  ? Math.round((bill.usedAmountPaise / bill.totalAmountPaise) * 100)
-                  : 0;
-                const remItems = (bill.items || []).filter((i) => i.remainingAmountPaise > 0);
-                return (
-                  <div
-                    key={bill._id}
-                    className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs flex flex-col justify-between gap-4"
-                  >
-                    <div>
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <Link
-                            to={`/rooms/${room._id}/bills/${bill._id}`}
-                            className="text-base font-extrabold text-slate-900 hover:text-emerald-700 block truncate"
-                          >
-                            {bill.title}
-                          </Link>
-                          <p className="text-xs text-slate-500 mt-0.5">
-                            Paid by <strong className="text-slate-700">{bill.paidByName}</strong> •{' '}
-                            {formatDateShort(bill.purchaseDate)}
-                          </p>
-                        </div>
-                        <div className="text-right shrink-0">
-                          <span className="text-base font-extrabold text-slate-900 block">
-                            {formatMoney(bill.totalAmountPaise)}
-                          </span>
-                          <span
-                            className={`text-[11px] font-bold ${
-                              bill.status === 'OPEN' ? 'text-amber-700' : 'text-emerald-700'
-                            }`}
-                          >
-                            {bill.status === 'OPEN'
-                              ? `${formatMoney(bill.remainingAmountPaise)} left`
-                              : 'Completed'}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="mt-3">
-                        <div className="flex justify-between text-[11px] font-semibold text-slate-500 mb-1">
-                          <span>Used: {formatMoney(bill.usedAmountPaise)}</span>
-                          <span>{pct}%</span>
-                        </div>
-                        <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-emerald-500"
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                      </div>
-
-                      <div className="mt-3 flex flex-wrap gap-1.5">
-                        {(bill.status === 'OPEN' ? remItems : bill.items)
-                          .slice(0, 6)
-                          .map((item) => (
-                            <span
-                              key={item._id}
-                              className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
-                                item.remainingAmountPaise > 0
-                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
-                                  : 'bg-slate-50 text-slate-500 border-slate-200'
-                              }`}
-                            >
-                              {item.name}:{' '}
-                              {item.remainingAmountPaise > 0
-                                ? `${formatMoney(item.remainingAmountPaise)} left`
-                                : formatMoney(item.totalAmountPaise)}
-                            </span>
-                          ))}
-                      </div>
-                    </div>
-
-                    <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                      <Link
-                        to={`/rooms/${room._id}/bills/${bill._id}`}
-                        className="inline-flex items-center gap-1 text-xs font-bold text-slate-600 hover:text-slate-900"
-                      >
-                        Details <ArrowRight className="w-3.5 h-3.5" />
-                      </Link>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingBill(bill);
-                            setBillModalOpen(true);
-                          }}
-                          className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
-                          title="Edit bill"
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteBill(bill)}
-                          className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                          title="Delete bill"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                        {bill.status === 'OPEN' && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingSession(null);
-                              setSplitTargetBill(bill);
-                            }}
-                            className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
-                          >
-                            <Split className="w-3.5 h-3.5" /> Split
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* TAB 3: SPLIT ACTIVITY */}
-      {tab === 'ACTIVITY' && (
-        <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-          <div className="px-4 sm:px-5 py-4 border-b border-slate-100">
-            <h2 className="text-base font-bold text-slate-900">
-              Room Split History ({sessions.length})
-            </h2>
-          </div>
-          {sessions.length === 0 ? (
-            <div className="py-10 text-center text-sm text-slate-400">
-              No splits recorded in this room yet.
-            </div>
-          ) : (
-            <div className="divide-y divide-slate-100">
-              {sessions.map((s) => {
-                const parentBill = bills.find((b) => String(b._id) === String(s.billId));
-                return (
-                  <div key={s._id} className="p-4 sm:p-5 space-y-2.5">
-                    <div className="flex items-start justify-between gap-3">
+                {mySettlements.map((st) => {
+                  const iReceived = String(st.toUserId) === String(user?.id);
+                  return (
+                    <div
+                      key={st._id}
+                      className="px-4 sm:px-5 py-3 flex items-center justify-between gap-3"
+                    >
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <Link
-                            to={`/rooms/${room._id}/bills/${s.billId}`}
-                            className="text-sm font-bold text-slate-900 hover:text-emerald-700"
-                          >
-                            {s.billTitle}
-                            {s.label ? ` — ${s.label}` : ''}
-                          </Link>
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
-                            Paid by {s.paidByName}
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-400 mt-0.5">
-                          {formatDateShort(s.sessionDate)} • {s.splitMode.replace('_', ' ')}
+                        <p className="text-sm font-bold text-slate-900">
+                          {iReceived ? `${st.fromUserName} paid you` : `You paid ${st.toUserName}`}{' '}
+                          <span className="text-emerald-700">{formatMoney(st.amountPaise)}</span>
                         </p>
-                        <div className="mt-1.5 flex flex-wrap gap-1.5">
-                          {s.itemUsages.map((u, idx) => (
-                            <span
-                              key={idx}
-                              className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-100"
-                            >
-                              {u.itemName}: {formatMoney(u.amountPaise)}
-                            </span>
-                          ))}
-                        </div>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          {st.paymentMethod} • {formatDateShort(st.settledAt)}
+                          {st.notes ? ` • ${st.notes}` : ''}
+                        </p>
                       </div>
-
-                      <div className="flex items-center gap-1 shrink-0">
-                        <span className="text-base font-extrabold text-slate-900 mr-1">
-                          {formatMoney(s.totalAmountPaise)}
-                        </span>
-                        {parentBill && (
+                      {iReceived ? (
+                        <div className="flex items-center gap-1 shrink-0">
                           <button
                             type="button"
                             onClick={() => {
-                              setSplitTargetBill(parentBill);
-                              setEditingSession(s);
+                              setEditingSettlement(st);
+                              setSettlePreset(null);
+                              setSettleOpen(true);
                             }}
                             className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
-                            title="Edit split"
+                            title="Edit payment"
                           >
                             <Pencil className="w-4 h-4" />
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => handleUndoSession(s)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                          title="Undo split"
-                        >
-                          <Undo2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
-                      {s.allocations.map((a, idx) => (
-                        <div
-                          key={idx}
-                          className="px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between text-xs"
-                        >
-                          <span className="font-semibold text-slate-700 truncate pr-2">
-                            {a.personName}
-                          </span>
-                          <span className="font-extrabold text-slate-900 shrink-0">
-                            {formatMoney(a.shareAmountPaise)}
-                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSettlement(st)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                            title="Delete payment"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
                         </div>
-                      ))}
+                      ) : (
+                        <span className="text-[11px] font-semibold text-slate-400 shrink-0">
+                          Confirmed by {st.toUserName}
+                        </span>
+                      )}
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {shareSummaryText && (
+            <div className="bg-slate-900 text-slate-100 rounded-2xl p-4 sm:p-5">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                  My Shareable Room Summary
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopySummary}
+                  className="text-xs font-bold text-emerald-300 hover:text-emerald-200 cursor-pointer"
+                >
+                  {copiedSummary ? 'Copied!' : 'Copy text'}
+                </button>
+              </div>
+              <pre className="text-xs font-mono whitespace-pre-wrap break-words text-slate-300 leading-relaxed">
+                {shareSummaryText}
+              </pre>
             </div>
           )}
         </div>
       )}
 
-      {/* TAB 4: MEMBERS & INVITE */}
       {tab === 'MEMBERS' && (
         <div className="space-y-4">
           <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -755,7 +620,7 @@ export default function RoomDetailPage() {
               <h3 className="text-sm font-extrabold text-indigo-950">Invite Roommates</h3>
               <p className="text-xs text-indigo-700 mt-0.5">
                 Share Room Code <strong className="font-mono">{room.inviteCode}</strong> + your room
-                passcode so others can join from the <strong>Rooms → Join Room</strong> screen.
+                passcode so others can join from <strong>Rooms → Join Room</strong>.
               </p>
             </div>
             <button
@@ -822,36 +687,12 @@ export default function RoomDetailPage() {
         </div>
       )}
 
-      {/* Modals */}
       <RoomSettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         room={room}
         onSaved={loadRoom}
         onDeleted={() => navigate('/rooms')}
-      />
-
-      <RoomBillModal
-        open={billModalOpen}
-        onClose={() => {
-          setBillModalOpen(false);
-          setEditingBill(null);
-        }}
-        room={room}
-        initialBill={editingBill}
-        onSaved={loadRoom}
-      />
-
-      <RoomSplitModal
-        open={Boolean(splitTargetBill)}
-        onClose={() => {
-          setSplitTargetBill(null);
-          setEditingSession(null);
-        }}
-        room={room}
-        bill={splitTargetBill}
-        initialSession={editingSession}
-        onSplitSaved={loadRoom}
       />
 
       <RoomSettleModal
@@ -869,4 +710,3 @@ export default function RoomDetailPage() {
     </div>
   );
 }
-

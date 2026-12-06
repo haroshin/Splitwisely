@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, UserPlus, Users, SlidersHorizontal, Sparkles } from 'lucide-react';
+import { Check, UserPlus, Users, SlidersHorizontal, Sparkles, Building2 } from 'lucide-react';
 import Modal from '../common/Modal';
-import { billsApi, peopleApi, getErrorMessage } from '../../api/client';
+import { billsApi, peopleApi, roomsApi, getErrorMessage } from '../../api/client';
 import { formatMoney, paiseToRupees, rupeesToPaise, toInputDate } from '../../utils/currency';
 import { useAuth } from '../../context/AuthContext';
 
@@ -16,6 +16,13 @@ function dividePaisePreview(totalPaise, keys) {
   return map;
 }
 
+function allocToParticipantKey(a) {
+  if (a.isSelf) return 'SELF';
+  if (a.roomId && a.memberUserId) return `ROOM:${a.roomId}:${a.memberUserId}`;
+  if (a.personId) return String(a.personId);
+  return null;
+}
+
 export default function SplitSessionModal({
   open,
   onClose,
@@ -27,6 +34,7 @@ export default function SplitSessionModal({
   const isEditing = Boolean(initialSession);
 
   const [people, setPeople] = useState([]);
+  const [rooms, setRooms] = useState([]);
   const [newPersonName, setNewPersonName] = useState('');
   const [addingPerson, setAddingPerson] = useState(false);
 
@@ -42,7 +50,6 @@ export default function SplitSessionModal({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  // When editing, each item's effective available balance includes what this session previously used
   const availableItems = useMemo(() => {
     const oldUsageMap = new Map(
       (initialSession?.itemUsages || []).map((u) => [String(u.billItemId), u.amountPaise])
@@ -58,6 +65,23 @@ export default function SplitSessionModal({
       .filter((item) => item.effectiveRemainingPaise > 0);
   }, [bill, initialSession]);
 
+  // Flat list of roommates across user's joined rooms (excluding self)
+  const roomGroups = useMemo(() => {
+    return (rooms || [])
+      .map((r) => ({
+        roomId: r._id,
+        roomName: r.name,
+        members: (r.members || [])
+          .filter((m) => String(m.userId) !== String(user?.id))
+          .map((m) => ({
+            key: `ROOM:${r._id}:${m.userId}`,
+            name: m.name,
+            roomName: r.name,
+          })),
+      }))
+      .filter((g) => g.members.length > 0);
+  }, [rooms, user]);
+
   useEffect(() => {
     if (!open || !bill) return;
     setError('');
@@ -68,7 +92,7 @@ export default function SplitSessionModal({
       setSplitMode(initialSession.splitMode || 'EQUAL');
 
       const keysFromAlloc = (initialSession.allocations || [])
-        .map((a) => (a.isSelf ? 'SELF' : a.personId ? String(a.personId) : null))
+        .map(allocToParticipantKey)
         .filter(Boolean);
       const uniqueKeys = keysFromAlloc.length > 0 ? [...new Set(keysFromAlloc)] : ['SELF'];
       setSelectedKeys(uniqueKeys);
@@ -94,7 +118,7 @@ export default function SplitSessionModal({
 
       const initCustom = {};
       for (const a of initialSession.allocations || []) {
-        const k = a.isSelf ? 'SELF' : a.personId ? String(a.personId) : null;
+        const k = allocToParticipantKey(a);
         if (k) initCustom[k] = String(paiseToRupees(a.shareAmountPaise));
       }
       setCustomInputs(initCustom);
@@ -117,10 +141,13 @@ export default function SplitSessionModal({
       setItemParticipants(initialItemParts);
     }
 
-    peopleApi
-      .list()
-      .then((data) => setPeople(data.people || []))
-      .catch(() => {});
+    Promise.all([
+      peopleApi.list().catch(() => ({ people: [] })),
+      roomsApi.list().catch(() => ({ rooms: [] })),
+    ]).then(([pData, rData]) => {
+      setPeople(pData.people || []);
+      setRooms(rData.rooms || []);
+    });
   }, [open, bill, initialSession]);
 
   const toggleGlobalParticipant = (key) => {
@@ -204,6 +231,16 @@ export default function SplitSessionModal({
 
   const nameForKey = (key) => {
     if (key === 'SELF') return `${user?.name || 'Me'} (You)`;
+    if (key.startsWith('ROOM:')) {
+      for (const g of roomGroups) {
+        const found = g.members.find((m) => m.key === key);
+        if (found) return `${found.name} (${g.roomName})`;
+      }
+      const alloc = (initialSession?.allocations || []).find(
+        (a) => allocToParticipantKey(a) === key
+      );
+      return alloc?.personName || 'Roommate';
+    }
     return people.find((p) => p._id === key)?.name || 'Person';
   };
 
@@ -351,6 +388,7 @@ export default function SplitSessionModal({
           </div>
         </div>
 
+        {/* Step 1: Pick used portion of each item */}
         <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
           <div className="flex items-center justify-between mb-3">
             <div>
@@ -446,8 +484,9 @@ export default function SplitSessionModal({
           </div>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 p-4">
-          <div className="flex items-center justify-between gap-2 mb-3">
+        {/* Step 2: Select people (Self + Roommates + Personal Contacts) */}
+        <div className="rounded-2xl border border-slate-200 p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
               <Users className="w-4 h-4 text-emerald-600" />
               2. Split among whom?
@@ -457,7 +496,45 @@ export default function SplitSessionModal({
             </span>
           </div>
 
-          <div className="flex flex-wrap gap-2 mb-3">
+          {/* Roommates grouped by Room */}
+          {roomGroups.length > 0 && (
+            <div className="space-y-2 rounded-xl bg-indigo-50/70 border border-indigo-100 p-3">
+              <p className="text-[11px] font-bold text-indigo-800 flex items-center gap-1">
+                <Building2 className="w-3.5 h-3.5" />
+                Roommates (auto-syncs to their Room balances & Expenses)
+              </p>
+              {roomGroups.map((group) => (
+                <div key={group.roomId} className="space-y-1.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-500">
+                    {group.roomName}
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {group.members.map((m) => {
+                      const active = selectedKeys.includes(m.key);
+                      return (
+                        <button
+                          key={m.key}
+                          type="button"
+                          onClick={() => toggleGlobalParticipant(m.key)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-all cursor-pointer ${
+                            active
+                              ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                              : 'bg-white text-indigo-900 border-indigo-200 hover:border-indigo-400'
+                          }`}
+                        >
+                          {active && <Check className="w-3.5 h-3.5" />}
+                          {m.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Self + Personal contacts */}
+          <div className="flex flex-wrap gap-2">
             {[
               { key: 'SELF', name: `${user?.name || 'Me'} (You)` },
               ...people.map((p) => ({ key: p._id, name: p.name })),
@@ -492,7 +569,7 @@ export default function SplitSessionModal({
                   handleQuickAddPerson();
                 }
               }}
-              placeholder="Quick add a person's name (e.g. Ravi, Sam)..."
+              placeholder="Quick add a personal contact (e.g. Ravi, Sam)..."
               className="flex-1 px-3 py-1.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500/30 focus:border-emerald-500"
             />
             <button
@@ -506,6 +583,7 @@ export default function SplitSessionModal({
           </div>
         </div>
 
+        {/* Step 3: Split Mode */}
         <div className="rounded-2xl border border-slate-200 p-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">

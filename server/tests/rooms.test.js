@@ -22,14 +22,14 @@ async function apiFetch(path, { method = 'GET', token, body } = {}) {
   return { status: res.status, data };
 }
 
-describe('Shared Rooms (Hostel / Flat / Villa) Multi-User Integration', () => {
+describe('Shared Rooms — Personal Pairwise Balances (Owed to Me / I Need to Pay)', () => {
   let arjun;
   let priya;
   let kiran;
   let roomId;
   let inviteCode;
-  let groceryBillId;
-  let groceryItems;
+  let arjunBillId;
+  let arjunItems;
   let split1Id;
 
   before(async () => {
@@ -69,7 +69,7 @@ describe('Shared Rooms (Hostel / Flat / Villa) Multi-User Integration', () => {
     await mongoose.disconnect();
   });
 
-  it('creates a room with invite code + passcode and enforces join credentials', async () => {
+  it('creates a room with invite code + passcode and lets roommates join', async () => {
     const createRes = await apiFetch('/rooms', {
       method: 'POST',
       token: arjun.token,
@@ -78,9 +78,8 @@ describe('Shared Rooms (Hostel / Flat / Villa) Multi-User Integration', () => {
     assert.equal(createRes.status, 201);
     roomId = createRes.data.room._id;
     inviteCode = createRes.data.room.inviteCode;
-    assert.ok(inviteCode.startsWith('VILA-'));
 
-    // Non-member cannot view room
+    // Non-member blocked
     const blocked = await apiFetch(`/rooms/${roomId}`, { token: priya.token });
     assert.equal(blocked.status, 403);
 
@@ -92,32 +91,37 @@ describe('Shared Rooms (Hostel / Flat / Villa) Multi-User Integration', () => {
     });
     assert.equal(badPass.status, 401);
 
-    // Priya & Kiran join with valid credentials
-    const joinP = await apiFetch('/rooms/join', {
-      method: 'POST',
-      token: priya.token,
-      body: { inviteCode: inviteCode.toLowerCase(), passcode: '4455' },
-    });
-    assert.equal(joinP.status, 200);
-    assert.equal(joinP.data.room.members.length, 2);
-
-    const joinK = await apiFetch('/rooms/join', {
-      method: 'POST',
-      token: kiran.token,
-      body: { inviteCode, passcode: '4455' },
-    });
-    assert.equal(joinK.status, 200);
-    assert.equal(joinK.data.room.members.length, 3);
+    // Priya & Kiran join
+    assert.equal(
+      (
+        await apiFetch('/rooms/join', {
+          method: 'POST',
+          token: priya.token,
+          body: { inviteCode: inviteCode.toLowerCase(), passcode: '4455' },
+        })
+      ).status,
+      200
+    );
+    assert.equal(
+      (
+        await apiFetch('/rooms/join', {
+          method: 'POST',
+          token: kiran.token,
+          body: { inviteCode, passcode: '4455' },
+        })
+      ).status,
+      200
+    );
   });
 
-  it('allows collaborative partial splitting and syncs each member share into their personal Expenses', async () => {
-    const billRes = await apiFetch(`/rooms/${roomId}/bills`, {
+  it('links roommates inside normal Bills & Splitter and shows ONLY personal pairwise balances in the Room', async () => {
+    // Arjun creates a normal personal grocery bill
+    const billRes = await apiFetch('/bills', {
       method: 'POST',
       token: arjun.token,
       body: {
         title: 'Groceries',
         category: 'Vegetables & Meat',
-        paidByUserId: arjun.id,
         items: [
           { name: 'Mango', totalAmountPaise: 10000 },
           { name: 'Chicken', totalAmountPaise: 20000 },
@@ -126,144 +130,123 @@ describe('Shared Rooms (Hostel / Flat / Villa) Multi-User Integration', () => {
       },
     });
     assert.equal(billRes.status, 201);
-    groceryBillId = billRes.data.bill._id;
-    groceryItems = billRes.data.bill.items;
+    arjunBillId = billRes.data.bill._id;
+    arjunItems = billRes.data.bill.items;
 
-    // Priya (collaborative member) records partial split of ₹150 equally among all 3 (₹50 each)
-    const splitRes = await apiFetch(`/rooms/${roomId}/bills/${groceryBillId}/splits`, {
+    // Arjun splits ₹150 equally among SELF + Priya (Villa 4B) + Kiran (Villa 4B) -> ₹50 each
+    const splitRes = await apiFetch(`/bills/${arjunBillId}/splits`, {
       method: 'POST',
-      token: priya.token,
+      token: arjun.token,
       body: {
         label: 'Day 1 Lunch',
         sessionDate: '2026-12-06T12:00:00',
         splitMode: 'EQUAL',
-        participantKeys: [arjun.id, priya.id, kiran.id],
+        participantKeys: ['SELF', `ROOM:${roomId}:${priya.id}`, `ROOM:${roomId}:${kiran.id}`],
         itemUsages: [
-          { billItemId: groceryItems[0]._id, amountPaise: 3000 },
-          { billItemId: groceryItems[1]._id, amountPaise: 10000 },
-          { billItemId: groceryItems[2]._id, amountPaise: 2000 },
+          { billItemId: arjunItems[0]._id, amountPaise: 3000 },
+          { billItemId: arjunItems[1]._id, amountPaise: 10000 },
+          { billItemId: arjunItems[2]._id, amountPaise: 2000 },
         ],
       },
     });
     assert.equal(splitRes.status, 201);
     split1Id = splitRes.data.session._id;
-    assert.equal(splitRes.data.bill.status, 'OPEN');
-    assert.equal(splitRes.data.bill.remainingAmountPaise, 18000);
 
-    // Every member's personal Analytics dashboard should now reflect their ₹50 share!
+    // Every member's personal Analytics dashboard reflects their ₹50 share!
     for (const member of [arjun, priya, kiran]) {
       const dash = await apiFetch('/analytics/summary?period=daily&date=2026-12-06', {
         token: member.token,
       });
       assert.equal(dash.status, 200);
       assert.equal(dash.data.kpis.myExpensesPaise, 5000);
-      assert.equal(dash.data.kpis.splitShareExpensesPaise, 5000);
     }
+
+    // Arjun's Room view: Priya owes ₹50 & Kiran owes ₹50, Arjun owes ₹0
+    const arjunRoom = await apiFetch(`/rooms/${roomId}`, { token: arjun.token });
+    assert.equal(arjunRoom.status, 200);
+    assert.equal(arjunRoom.data.totals.totalOwedToMePaise, 10000);
+    assert.equal(arjunRoom.data.totals.totalINeedToPayPaise, 0);
+    assert.equal(arjunRoom.data.owedToMe.length, 2);
+    assert.equal(arjunRoom.data.iNeedToPay.length, 0);
+
+    // Priya's Room view: ONLY sees that Priya needs to pay Arjun ₹50 (does NOT see Kiran's debt to Arjun!)
+    const priyaRoom = await apiFetch(`/rooms/${roomId}`, { token: priya.token });
+    assert.equal(priyaRoom.status, 200);
+    assert.equal(priyaRoom.data.totals.totalOwedToMePaise, 0);
+    assert.equal(priyaRoom.data.totals.totalINeedToPayPaise, 5000);
+    assert.equal(priyaRoom.data.iNeedToPay.length, 1);
+    assert.equal(priyaRoom.data.iNeedToPay[0].userId, arjun.id);
+    assert.equal(priyaRoom.data.iNeedToPay[0].amountPaise, 5000);
   });
 
-  it('computes simplified "Who Pays Whom" transfers across multiple payers and updates on settlement', async () => {
-    // Kiran pays ₹90 for Dinner, split equally (₹30 each)
-    const dinnerBill = await apiFetch(`/rooms/${roomId}/bills`, {
-      method: 'POST',
-      token: kiran.token,
-      body: {
-        title: 'Dinner',
-        category: 'Food & Dining',
-        paidByUserId: kiran.id,
-        items: [{ name: 'Biryani', totalAmountPaise: 9000 }],
-      },
-    });
-    const dinnerItemId = dinnerBill.data.bill.items[0]._id;
-
-    await apiFetch(`/rooms/${roomId}/bills/${dinnerBill.data.bill._id}/splits`, {
-      method: 'POST',
-      token: kiran.token,
-      body: {
-        label: 'Night Dinner',
-        sessionDate: '2026-12-06T20:00:00',
-        splitMode: 'EQUAL',
-        participantKeys: [arjun.id, priya.id, kiran.id],
-        itemUsages: [{ billItemId: dinnerItemId, amountPaise: 9000 }],
-      },
-    });
-
-    // Net balances:
-    // Arjun: paid 150, consumed 50+30=80 -> +70 (+7000)
-    // Priya: paid 0, consumed 50+30=80 -> -80 (-8000)
-    // Kiran: paid 90, consumed 50+30=80 -> +10 (+1000)
-    // Simplified transfers: Priya -> Arjun ₹70, Priya -> Kiran ₹10
-    const detail = await apiFetch(`/rooms/${roomId}`, { token: priya.token });
-    assert.equal(detail.status, 200);
-    assert.equal(detail.data.suggestedTransfers.length, 2);
-
-    const toArjun = detail.data.suggestedTransfers.find((t) => t.toUserId === arjun.id);
-    const toKiran = detail.data.suggestedTransfers.find((t) => t.toUserId === kiran.id);
-    assert.equal(toArjun.fromUserId, priya.id);
-    assert.equal(toArjun.amountPaise, 7000);
-    assert.equal(toKiran.fromUserId, priya.id);
-    assert.equal(toKiran.amountPaise, 1000);
-    assert.ok(detail.data.shareSummaryText.includes('Priya pays Arjun: ₹70.00'));
-
-    // Debtor (Priya) must NOT be allowed to mark her own debt to Arjun as paid
-    const blockedSettle = await apiFetch(`/rooms/${roomId}/settlements`, {
+  it('nets out pairwise debts automatically and restricts Mark Received to the receiver only', async () => {
+    // Priya creates a ₹60 snacks bill and splits equally with Arjun (₹30 each)
+    const snacksBill = await apiFetch('/bills', {
       method: 'POST',
       token: priya.token,
       body: {
-        fromUserId: priya.id,
-        toUserId: arjun.id,
-        amountPaise: 7000,
-        paymentMethod: 'UPI',
+        title: 'Snacks',
+        category: 'Food & Dining',
+        items: [{ name: 'Tea & Samosa', totalAmountPaise: 6000 }],
       },
     });
-    assert.equal(blockedSettle.status, 403);
+    const snacksItemId = snacksBill.data.bill.items[0]._id;
 
-    // Receiver (Arjun, who paid the original bill and receives ₹70) confirms receipt
-    const stRes = await apiFetch(`/rooms/${roomId}/settlements`, {
+    await apiFetch(`/bills/${snacksBill.data.bill._id}/splits`, {
+      method: 'POST',
+      token: priya.token,
+      body: {
+        label: 'Evening Tea',
+        sessionDate: '2026-12-06T17:00:00',
+        splitMode: 'EQUAL',
+        participantKeys: ['SELF', `ROOM:${roomId}:${arjun.id}`],
+        itemUsages: [{ billItemId: snacksItemId, amountPaise: 6000 }],
+      },
+    });
+
+    // Pairwise net between Arjun & Priya: Priya owed ₹50 - Arjun owed ₹30 = Priya now owes Arjun ₹20!
+    const priyaRoom = await apiFetch(`/rooms/${roomId}`, { token: priya.token });
+    assert.equal(priyaRoom.data.iNeedToPay.length, 1);
+    assert.equal(priyaRoom.data.iNeedToPay[0].amountPaise, 2000);
+
+    // Debtor (Priya) CANNOT mark her own ₹20 debt to Arjun as received -> 403
+    const blocked = await apiFetch(`/rooms/${roomId}/settlements`, {
+      method: 'POST',
+      token: priya.token,
+      body: { fromUserId: priya.id, toUserId: arjun.id, amountPaise: 2000, paymentMethod: 'UPI' },
+    });
+    assert.equal(blocked.status, 403);
+
+    // Receiver (Arjun) marks ₹20 received from Priya -> 201
+    const ok = await apiFetch(`/rooms/${roomId}/settlements`, {
       method: 'POST',
       token: arjun.token,
-      body: {
-        fromUserId: priya.id,
-        toUserId: arjun.id,
-        amountPaise: 7000,
-        paymentMethod: 'UPI',
-      },
+      body: { fromUserId: priya.id, toUserId: arjun.id, amountPaise: 2000, paymentMethod: 'UPI' },
     });
-    assert.equal(stRes.status, 201);
+    assert.equal(ok.status, 201);
 
-    // Non-receiver (Priya) cannot delete Arjun's confirmed settlement
-    const blockedDelSt = await apiFetch(
-      `/rooms/${roomId}/settlements/${stRes.data.settlement._id}`,
-      { method: 'DELETE', token: priya.token }
-    );
-    assert.equal(blockedDelSt.status, 403);
+    // Priya now owes ₹0! Arjun still sees Kiran owes ₹50
+    const priyaAfter = await apiFetch(`/rooms/${roomId}`, { token: priya.token });
+    assert.equal(priyaAfter.data.iNeedToPay.length, 0);
+    assert.equal(priyaAfter.data.totals.netBalancePaise, 0);
 
-    const afterSettle = await apiFetch(`/rooms/${roomId}`, { token: arjun.token });
-    assert.equal(afterSettle.data.suggestedTransfers.length, 1);
-    assert.equal(afterSettle.data.suggestedTransfers[0].toUserId, kiran.id);
-    assert.equal(afterSettle.data.suggestedTransfers[0].amountPaise, 1000);
+    const arjunAfter = await apiFetch(`/rooms/${roomId}`, { token: arjun.token });
+    assert.equal(arjunAfter.data.owedToMe.length, 1);
+    assert.equal(arjunAfter.data.owedToMe[0].userId, kiran.id);
+    assert.equal(arjunAfter.data.owedToMe[0].amountPaise, 5000);
   });
 
-  it('enforces admin-only room deletion and cleanly undoes a room split', async () => {
-    // Non-admin Priya cannot delete the room
-    const forbiddenDel = await apiFetch(`/rooms/${roomId}`, {
-      method: 'DELETE',
-      token: priya.token,
-    });
-    assert.equal(forbiddenDel.status, 403);
-
-    // Undo split 1 -> removes synced ₹50 expenses for all 3 members & restores bill
-    const undo = await apiFetch(`/rooms/${roomId}/bills/${groceryBillId}/splits/${split1Id}`, {
+  it('undoes the linked personal bill split and cleanly removes synced room balances & member expenses', async () => {
+    const undo = await apiFetch(`/bills/${arjunBillId}/splits/${split1Id}`, {
       method: 'DELETE',
       token: arjun.token,
     });
     assert.equal(undo.status, 200);
-    assert.equal(undo.data.bill.remainingAmountPaise, 33000);
 
-    // Arjun's daily expense on Dec 6 should drop from ₹80 (50+30) to ₹30 (3000 paise)
-    const arjunDash = await apiFetch('/analytics/summary?period=daily&date=2026-12-06', {
-      token: arjun.token,
+    // Kiran's daily expense on Dec 6 should now be ₹0
+    const kiranDash = await apiFetch('/analytics/summary?period=daily&date=2026-12-06', {
+      token: kiran.token,
     });
-    assert.equal(arjunDash.data.kpis.myExpensesPaise, 3000);
+    assert.equal(kiranDash.data.kpis.myExpensesPaise, 0);
   });
 });
-

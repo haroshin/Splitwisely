@@ -395,12 +395,8 @@ export default function DashboardPage() {
                   </span>
                   {exp.sourceType === 'ROOM_SPLIT_SHARE' && exp.roomId ? (
                     <Link
-                      to={
-                        exp.billId
-                          ? `/rooms/${exp.roomId}/bills/${exp.billId}`
-                          : `/rooms/${exp.roomId}`
-                      }
-                      title="Open in Room"
+                      to={`/rooms/${exp.roomId}`}
+                      title="Open Room Balances"
                       className="p-1.5 rounded-lg text-indigo-600 hover:bg-indigo-50"
                     >
                       <ExternalLink className="w-4 h-4" />

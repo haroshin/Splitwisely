@@ -141,6 +141,7 @@ export function computeSplitAllocations({
       isSelf: Boolean(meta.isSelf),
       personId: meta.personId || null,
       ...(meta.memberUserId ? { memberUserId: meta.memberUserId } : {}),
+      ...(meta.roomId ? { roomId: meta.roomId } : {}),
       personName: meta.personName,
       shareAmountPaise,
     });
