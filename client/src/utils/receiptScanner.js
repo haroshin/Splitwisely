@@ -1,10 +1,44 @@
+import { billsApi } from '../api/client';
 import { parseReceiptText } from './receiptParser';
 
 /**
- * Enhances a receipt image on an offscreen canvas (resize + grayscale + contrast boost)
- * so Tesseract.js reads thermal receipts and phone photos much more accurately.
+ * Compresses & resizes a receipt photo into a clean JPEG data URL (under ~300 KB)
+ * for fast Gemini Vision upload, even on mobile 4G networks.
  */
-async function preprocessReceiptImage(file) {
+async function compressImageToBase64(file) {
+  const imageUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Could not read the selected image'));
+      el.src = imageUrl;
+    });
+
+    const maxDim = 1600;
+    const scale = Math.min(1, maxDim / Math.max(img.width, img.height, 1));
+    const width = Math.max(1, Math.round(img.width * scale));
+    const height = Math.max(1, Math.round(img.height * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+    const imageBase64 = dataUrl.replace(/^data:image\/jpeg;base64,/, '');
+    return { imageBase64, mimeType: 'image/jpeg' };
+  } finally {
+    URL.revokeObjectURL(imageUrl);
+  }
+}
+
+/**
+ * Enhances a receipt image on an offscreen canvas (resize + grayscale + contrast boost)
+ * for on-device Tesseract.js OCR fallback.
+ */
+async function preprocessForOcr(file) {
   const imageUrl = URL.createObjectURL(file);
   try {
     const img = await new Promise((resolve, reject) => {
@@ -28,7 +62,6 @@ async function preprocessReceiptImage(file) {
     const imgData = ctx.getImageData(0, 0, width, height);
     const data = imgData.data;
 
-    // Convert to high-contrast grayscale to make printed receipt ink pop
     const contrast = 1.45;
     const intercept = 128 * (1 - contrast);
     for (let i = 0; i < data.length; i += 4) {
@@ -46,24 +79,18 @@ async function preprocessReceiptImage(file) {
   }
 }
 
-/**
- * Dynamically loads tesseract.js (code-split so initial app load stays fast),
- * runs on-device OCR on the receipt photo, and returns structured bill items.
- */
-export async function scanReceiptImage(file, onProgress) {
-  onProgress?.({ status: 'Enhancing receipt image...', progress: 10 });
-  const processedBlob = await preprocessReceiptImage(file);
+async function runLocalOcrFallback(file, onProgress) {
+  onProgress?.({ status: 'Enhancing receipt for on-device OCR...', progress: 30 });
+  const processedBlob = await preprocessForOcr(file);
 
-  onProgress?.({ status: 'Loading OCR engine...', progress: 20 });
+  onProgress?.({ status: 'Loading on-device OCR...', progress: 40 });
   const { createWorker } = await import('tesseract.js');
 
   const worker = await createWorker('eng', 1, {
     logger: (m) => {
       if (m.status === 'recognizing text') {
-        const pct = Math.round(30 + (m.progress || 0) * 65);
-        onProgress?.({ status: 'Reading items & prices...', progress: pct });
-      } else if (m.status) {
-        onProgress?.({ status: 'Preparing OCR model...', progress: 25 });
+        const pct = Math.round(45 + (m.progress || 0) * 50);
+        onProgress?.({ status: 'Reading items & prices (OCR)...', progress: pct });
       }
     },
   });
@@ -75,6 +102,7 @@ export async function scanReceiptImage(file, onProgress) {
     onProgress?.({ status: 'Extracting bill items...', progress: 98 });
     const parsed = parseReceiptText(text || '');
     return {
+      engine: 'ocr',
       rawText: text || '',
       ...parsed,
     };
@@ -83,3 +111,38 @@ export async function scanReceiptImage(file, onProgress) {
   }
 }
 
+/**
+ * Hybrid Bill Scanner:
+ * 1. Tries Gemini Vision AI on the backend (high accuracy on thermal, crumpled, handwritten & app receipts).
+ * 2. Automatically falls back to on-device Tesseract.js OCR if GEMINI_API_KEY is not configured or unavailable.
+ */
+export async function scanReceiptImage(file, onProgress) {
+  onProgress?.({ status: 'Optimizing receipt photo...', progress: 15 });
+  const { imageBase64, mimeType } = await compressImageToBase64(file);
+
+  try {
+    onProgress?.({ status: 'Reading bill with Gemini AI...', progress: 55 });
+    const aiResult = await billsApi.scanReceipt({ imageBase64, mimeType });
+    onProgress?.({ status: 'Done!', progress: 100 });
+    return {
+      engine: 'gemini',
+      model: aiResult.model || 'gemini',
+      rawText: '',
+      title: aiResult.title || 'Scanned Bill',
+      category: aiResult.category || 'Groceries',
+      purchaseDate: aiResult.purchaseDate || null,
+      items: aiResult.items || [],
+    };
+  } catch (err) {
+    const status = err?.response?.status;
+    // Fallback cleanly to on-device OCR when Gemini is not configured (503) or unreachable
+    if (status === 503 || status === 502 || !status) {
+      const fallback = await runLocalOcrFallback(file, onProgress);
+      return {
+        ...fallback,
+        fallbackFromGemini: status !== 503,
+      };
+    }
+    throw err;
+  }
+}

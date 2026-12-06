@@ -38,6 +38,7 @@ export const expensesApi = {
 
 // Bills & Splits
 export const billsApi = {
+  scanReceipt: (payload) => api.post('/bills/scan', payload).then((r) => r.data),
   list: (params) => api.get('/bills', { params }).then((r) => r.data),
   create: (payload) => api.post('/bills', payload).then((r) => r.data),
   detail: (id) => api.get(`/bills/${id}`).then((r) => r.data),

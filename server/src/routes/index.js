@@ -43,6 +43,7 @@ import {
   deleteSplitSession,
   createSplitSessionSchema,
 } from '../controllers/splitController.js';
+import { scanReceipt, scanReceiptSchema } from '../controllers/receiptController.js';
 import {
   listPeople,
   createPerson,
@@ -128,6 +129,7 @@ router.patch('/expenses/:id', validateBody(updateExpenseSchema), updateExpense);
 router.delete('/expenses/:id', deleteExpense);
 
 // Bills & Incremental Splits
+router.post('/bills/scan', validateBody(scanReceiptSchema), scanReceipt);
 router.get('/bills', listBills);
 router.post('/bills', validateBody(createBillSchema), createBill);
 router.get('/bills/:id', getBillDetail);

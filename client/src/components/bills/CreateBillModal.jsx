@@ -92,8 +92,14 @@ export default function CreateBillModal({ open, onClose, onCreated }) {
 
     if (parsed.items.length > 0) {
       setItems(parsed.items);
+      const engineLabel =
+        parsed.engine === 'gemini'
+          ? 'via Gemini AI'
+          : parsed.engine === 'ocr'
+            ? 'via on-device OCR'
+            : 'from pasted text';
       setScanNotice(
-        `Extracted ${parsed.items.length} ${parsed.items.length === 1 ? 'item' : 'items'} automatically — review or edit below before saving.`
+        `Extracted ${parsed.items.length} ${parsed.items.length === 1 ? 'item' : 'items'} ${engineLabel} — review or edit below before saving.`
       );
       setError('');
     } else {
@@ -222,7 +228,7 @@ export default function CreateBillModal({ open, onClose, onCreated }) {
               Auto-Fill from Bill Photo or Google Lens
             </span>
             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white text-emerald-700 border border-emerald-200">
-              Free OCR
+              Gemini AI + OCR
             </span>
           </div>
 
