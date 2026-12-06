@@ -38,7 +38,7 @@ export const closeBillSchema = z.object({
 
 export const listBills = asyncHandler(async (req, res) => {
   const { status = 'ALL', q } = req.query;
-  const filter = { userId: req.user._id };
+  const filter = { userId: req.user._id, roomId: null };
 
   if (status === 'OPEN') {
     filter.status = 'OPEN';
@@ -54,7 +54,7 @@ export const listBills = asyncHandler(async (req, res) => {
   const [bills, allStats] = await Promise.all([
     Bill.find(filter).sort({ purchaseDate: -1, createdAt: -1 }).lean(),
     Bill.aggregate([
-      { $match: { userId: req.user._id } },
+      { $match: { userId: req.user._id, roomId: null } },
       {
         $group: {
           _id: '$status',

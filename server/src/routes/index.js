@@ -59,6 +59,39 @@ import {
   createSettlementSchema,
   updateSettlementSchema,
 } from '../controllers/settlementController.js';
+import {
+  listRooms,
+  createRoom,
+  joinRoom,
+  getRoomDetail,
+  updateRoom,
+  deleteRoom,
+  leaveRoom,
+  removeRoomMember,
+  createRoomBill,
+  getRoomBillDetail,
+  updateRoomBill,
+  updateRoomBillItem,
+  deleteRoomBillItem,
+  closeRoomBill,
+  deleteRoomBill,
+  createRoomSplit,
+  updateRoomSplit,
+  deleteRoomSplit,
+  createRoomSettlement,
+  updateRoomSettlement,
+  deleteRoomSettlement,
+  createRoomSchema,
+  joinRoomSchema,
+  updateRoomSchema,
+  createRoomBillSchema,
+  updateRoomBillSchema,
+  updateRoomBillItemSchema,
+  closeRoomBillSchema,
+  roomSplitSchema,
+  createRoomSettlementSchema,
+  updateRoomSettlementSchema,
+} from '../controllers/roomController.js';
 
 const router = Router();
 
@@ -117,6 +150,32 @@ router.get('/people/:id/ledger', getPersonLedger);
 router.post('/people/:id/settlements', validateBody(createSettlementSchema), createSettlement);
 router.patch('/settlements/:id', validateBody(updateSettlementSchema), updateSettlement);
 router.delete('/settlements/:id', deleteSettlement);
+
+// Shared Rooms (Hostel / Flat / Villa)
+router.get('/rooms', listRooms);
+router.post('/rooms', validateBody(createRoomSchema), createRoom);
+router.post('/rooms/join', validateBody(joinRoomSchema), joinRoom);
+router.get('/rooms/:roomId', getRoomDetail);
+router.patch('/rooms/:roomId', validateBody(updateRoomSchema), updateRoom);
+router.delete('/rooms/:roomId', deleteRoom);
+router.post('/rooms/:roomId/leave', leaveRoom);
+router.delete('/rooms/:roomId/members/:memberId', removeRoomMember);
+
+router.post('/rooms/:roomId/bills', validateBody(createRoomBillSchema), createRoomBill);
+router.get('/rooms/:roomId/bills/:billId', getRoomBillDetail);
+router.patch('/rooms/:roomId/bills/:billId', validateBody(updateRoomBillSchema), updateRoomBill);
+router.patch('/rooms/:roomId/bills/:billId/items/:itemId', validateBody(updateRoomBillItemSchema), updateRoomBillItem);
+router.delete('/rooms/:roomId/bills/:billId/items/:itemId', deleteRoomBillItem);
+router.post('/rooms/:roomId/bills/:billId/close', validateBody(closeRoomBillSchema), closeRoomBill);
+router.delete('/rooms/:roomId/bills/:billId', deleteRoomBill);
+
+router.post('/rooms/:roomId/bills/:billId/splits', validateBody(roomSplitSchema), createRoomSplit);
+router.patch('/rooms/:roomId/bills/:billId/splits/:sessionId', validateBody(roomSplitSchema), updateRoomSplit);
+router.delete('/rooms/:roomId/bills/:billId/splits/:sessionId', deleteRoomSplit);
+
+router.post('/rooms/:roomId/settlements', validateBody(createRoomSettlementSchema), createRoomSettlement);
+router.patch('/rooms/:roomId/settlements/:settlementId', validateBody(updateRoomSettlementSchema), updateRoomSettlement);
+router.delete('/rooms/:roomId/settlements/:settlementId', deleteRoomSettlement);
 
 export default router;
 

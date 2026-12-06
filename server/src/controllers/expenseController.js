@@ -33,7 +33,7 @@ export const listExpenses = asyncHandler(async (req, res) => {
   }
 
   if (category && category !== 'ALL') filter.category = category;
-  if (sourceType && ['PERSONAL', 'SPLIT_SHARE'].includes(sourceType)) {
+  if (sourceType && ['PERSONAL', 'SPLIT_SHARE', 'ROOM_SPLIT_SHARE'].includes(sourceType)) {
     filter.sourceType = sourceType;
   }
   if (q && q.trim()) {
@@ -75,7 +75,7 @@ export const updateExpense = asyncHandler(async (req, res) => {
   const expense = await Expense.findOne({ _id: req.params.id, userId: req.user._id });
   if (!expense) throw new AppError('Expense not found', 404);
 
-  if (expense.sourceType === 'SPLIT_SHARE') {
+  if (expense.sourceType !== 'PERSONAL') {
     throw new AppError(
       'Split-share expenses are synced from their bill split session. Edit or undo the split session on the bill instead.',
       400
@@ -100,7 +100,7 @@ export const deleteExpense = asyncHandler(async (req, res) => {
   const expense = await Expense.findOne({ _id: req.params.id, userId: req.user._id });
   if (!expense) throw new AppError('Expense not found', 404);
 
-  if (expense.sourceType === 'SPLIT_SHARE') {
+  if (expense.sourceType !== 'PERSONAL') {
     throw new AppError(
       'Split-share expenses are managed by their bill split session. Undo the split session from the bill instead.',
       400

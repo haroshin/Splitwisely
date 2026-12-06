@@ -11,6 +11,9 @@ import BillsPage from './pages/BillsPage';
 import BillDetailPage from './pages/BillDetailPage';
 import PeoplePage from './pages/PeoplePage';
 import PersonLedgerPage from './pages/PersonLedgerPage';
+import RoomsPage from './pages/RoomsPage';
+import RoomDetailPage from './pages/RoomDetailPage';
+import RoomBillDetailPage from './pages/RoomBillDetailPage';
 
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || 'placeholder-client-id';
 
@@ -26,6 +29,9 @@ export default function App() {
             <Route element={<ProtectedRoute />}>
               <Route element={<AppShell />}>
                 <Route path="/" element={<DashboardPage />} />
+                <Route path="/rooms" element={<RoomsPage />} />
+                <Route path="/rooms/:roomId" element={<RoomDetailPage />} />
+                <Route path="/rooms/:roomId/bills/:billId" element={<RoomBillDetailPage />} />
                 <Route path="/expenses" element={<ExpensesPage />} />
                 <Route path="/bills" element={<BillsPage />} />
                 <Route path="/bills/:id" element={<BillDetailPage />} />

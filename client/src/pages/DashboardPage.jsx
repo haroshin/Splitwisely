@@ -371,12 +371,18 @@ export default function DashboardPage() {
                     </span>
                     <span
                       className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                        exp.sourceType === 'SPLIT_SHARE'
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : 'bg-slate-100 text-slate-600'
+                        exp.sourceType === 'ROOM_SPLIT_SHARE'
+                          ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                          : exp.sourceType === 'SPLIT_SHARE'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-slate-100 text-slate-600'
                       }`}
                     >
-                      {exp.sourceType === 'SPLIT_SHARE' ? 'Split Share' : 'Personal'}
+                      {exp.sourceType === 'ROOM_SPLIT_SHARE'
+                        ? `Room: ${exp.roomName || 'Shared'}`
+                        : exp.sourceType === 'SPLIT_SHARE'
+                          ? 'Split Share'
+                          : 'Personal'}
                     </span>
                   </div>
                   <p className="text-xs text-slate-500 mt-0.5">
@@ -387,7 +393,19 @@ export default function DashboardPage() {
                   <span className="text-sm font-extrabold text-slate-900">
                     {formatMoney(exp.amountPaise)}
                   </span>
-                  {exp.sourceType === 'SPLIT_SHARE' && exp.billId ? (
+                  {exp.sourceType === 'ROOM_SPLIT_SHARE' && exp.roomId ? (
+                    <Link
+                      to={
+                        exp.billId
+                          ? `/rooms/${exp.roomId}/bills/${exp.billId}`
+                          : `/rooms/${exp.roomId}`
+                      }
+                      title="Open in Room"
+                      className="p-1.5 rounded-lg text-indigo-600 hover:bg-indigo-50"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                    </Link>
+                  ) : exp.sourceType === 'SPLIT_SHARE' && exp.billId ? (
                     <Link
                       to={`/bills/${exp.billId}`}
                       title="Edit split on bill"

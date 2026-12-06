@@ -138,8 +138,9 @@ export function computeSplitAllocations({
     if (shareAmountPaise <= 0) continue;
     const meta = participantMap.get(key);
     allocations.push({
-      isSelf: meta.isSelf,
-      personId: meta.personId,
+      isSelf: Boolean(meta.isSelf),
+      personId: meta.personId || null,
+      ...(meta.memberUserId ? { memberUserId: meta.memberUserId } : {}),
       personName: meta.personName,
       shareAmountPaise,
     });

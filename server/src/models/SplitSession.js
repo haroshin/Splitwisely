@@ -36,6 +36,11 @@ const allocationSchema = new mongoose.Schema(
       ref: 'Person',
       default: null,
     },
+    memberUserId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
     personName: {
       type: String,
       required: true,
@@ -57,6 +62,27 @@ const splitSessionSchema = new mongoose.Schema(
       ref: 'User',
       required: true,
       index: true,
+    },
+    roomId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Room',
+      default: null,
+      index: true,
+    },
+    paidByUserId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    paidByName: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    createdBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
     },
     billId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -105,6 +131,7 @@ const splitSessionSchema = new mongoose.Schema(
 
 splitSessionSchema.index({ userId: 1, billId: 1, sessionDate: -1 });
 splitSessionSchema.index({ userId: 1, 'allocations.personId': 1 });
+splitSessionSchema.index({ roomId: 1, sessionDate: -1 });
 
 export default mongoose.model('SplitSession', splitSessionSchema);
 

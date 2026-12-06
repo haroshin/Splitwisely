@@ -32,8 +32,18 @@ const expenseSchema = new mongoose.Schema(
     },
     sourceType: {
       type: String,
-      enum: ['PERSONAL', 'SPLIT_SHARE'],
+      enum: ['PERSONAL', 'SPLIT_SHARE', 'ROOM_SPLIT_SHARE'],
       default: 'PERSONAL',
+    },
+    roomId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Room',
+      default: null,
+    },
+    roomName: {
+      type: String,
+      trim: true,
+      default: '',
     },
     billId: {
       type: mongoose.Schema.Types.ObjectId,

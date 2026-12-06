@@ -1,6 +1,7 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
+  Building2,
   ReceiptText,
   Split,
   Users,
@@ -12,6 +13,7 @@ import { getInitials } from '../../utils/currency';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
+  { to: '/rooms', label: 'Rooms', icon: Building2 },
   { to: '/bills', label: 'Bills & Splitter', icon: Split },
   { to: '/expenses', label: 'Expenses', icon: ReceiptText },
   { to: '/people', label: 'People', icon: Users },
@@ -135,14 +137,14 @@ export default function AppShell() {
       </main>
 
       {/* Mobile Bottom Nav */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-4 px-1.5 pt-1.5 pb-safe shadow-[0_-4px_16px_rgba(15,23,42,0.06)]">
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 grid grid-cols-5 px-1 pt-1.5 pb-safe shadow-[0_-4px_16px_rgba(15,23,42,0.06)]">
         {NAV_ITEMS.map(({ to, label, icon: Icon, end }) => (
           <NavLink
             key={to}
             to={to}
             end={end}
             className={({ isActive }) =>
-              `flex flex-col items-center justify-center gap-1 py-2 rounded-xl text-[11px] font-bold transition-colors ${isActive ? 'text-emerald-700 bg-emerald-50' : 'text-slate-500 active:bg-slate-100'
+              `flex flex-col items-center justify-center gap-1 py-2 rounded-xl text-[10px] font-bold transition-colors ${isActive ? 'text-emerald-700 bg-emerald-50' : 'text-slate-500 active:bg-slate-100'
               }`
             }
           >

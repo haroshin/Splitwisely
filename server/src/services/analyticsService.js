@@ -67,7 +67,7 @@ function buildTimeSeries(period, start, end, expenses) {
     for (const exp of expenses) {
       const hour = new Date(exp.expenseDate).getHours();
       const idx = Math.min(5, Math.floor(hour / 4));
-      if (exp.sourceType === 'SPLIT_SHARE') blocks[idx].splitSharePaise += exp.amountPaise;
+      if (exp.sourceType === 'SPLIT_SHARE' || exp.sourceType === 'ROOM_SPLIT_SHARE') blocks[idx].splitSharePaise += exp.amountPaise;
       else blocks[idx].personalPaise += exp.amountPaise;
       blocks[idx].totalPaise += exp.amountPaise;
     }
@@ -86,7 +86,7 @@ function buildTimeSeries(period, start, end, expenses) {
       const d = new Date(exp.expenseDate);
       const jsDay = d.getDay();
       const idx = jsDay === 0 ? 6 : jsDay - 1;
-      if (exp.sourceType === 'SPLIT_SHARE') buckets[idx].splitSharePaise += exp.amountPaise;
+      if (exp.sourceType === 'SPLIT_SHARE' || exp.sourceType === 'ROOM_SPLIT_SHARE') buckets[idx].splitSharePaise += exp.amountPaise;
       else buckets[idx].personalPaise += exp.amountPaise;
       buckets[idx].totalPaise += exp.amountPaise;
     }
@@ -103,7 +103,7 @@ function buildTimeSeries(period, start, end, expenses) {
     }));
     for (const exp of expenses) {
       const m = new Date(exp.expenseDate).getMonth();
-      if (exp.sourceType === 'SPLIT_SHARE') buckets[m].splitSharePaise += exp.amountPaise;
+      if (exp.sourceType === 'SPLIT_SHARE' || exp.sourceType === 'ROOM_SPLIT_SHARE') buckets[m].splitSharePaise += exp.amountPaise;
       else buckets[m].personalPaise += exp.amountPaise;
       buckets[m].totalPaise += exp.amountPaise;
     }
@@ -122,7 +122,7 @@ function buildTimeSeries(period, start, end, expenses) {
   for (const exp of expenses) {
     const d = new Date(exp.expenseDate).getDate() - 1;
     if (d >= 0 && d < buckets.length) {
-      if (exp.sourceType === 'SPLIT_SHARE') buckets[d].splitSharePaise += exp.amountPaise;
+      if (exp.sourceType === 'SPLIT_SHARE' || exp.sourceType === 'ROOM_SPLIT_SHARE') buckets[d].splitSharePaise += exp.amountPaise;
       else buckets[d].personalPaise += exp.amountPaise;
       buckets[d].totalPaise += exp.amountPaise;
     }
@@ -135,7 +135,7 @@ export async function getReceivablesSummary(userId) {
 
   const [owedAgg, settledAgg] = await Promise.all([
     SplitSession.aggregate([
-      { $match: { userId: uid } },
+      { $match: { userId: uid, roomId: null } },
       { $unwind: '$allocations' },
       { $match: { 'allocations.isSelf': false, 'allocations.personId': { $ne: null } } },
       {
@@ -194,7 +194,7 @@ export async function getAnalyticsSummary(userId, period = 'monthly', dateStr) {
       { $group: { _id: null, totalPaise: { $sum: '$amountPaise' } } },
     ]),
     Bill.aggregate([
-      { $match: { userId: uid, status: 'OPEN' } },
+      { $match: { userId: uid, roomId: null, status: 'OPEN' } },
       {
         $group: {
           _id: null,
@@ -212,7 +212,7 @@ export async function getAnalyticsSummary(userId, period = 'monthly', dateStr) {
   const catMap = new Map();
 
   for (const exp of periodExpenses) {
-    if (exp.sourceType === 'SPLIT_SHARE') splitShareExpensesPaise += exp.amountPaise;
+    if (exp.sourceType === 'SPLIT_SHARE' || exp.sourceType === 'ROOM_SPLIT_SHARE') splitShareExpensesPaise += exp.amountPaise;
     else personalExpensesPaise += exp.amountPaise;
 
     const cat = exp.category || 'Other';

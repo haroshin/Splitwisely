@@ -71,3 +71,45 @@ export const peopleApi = {
     api.delete(`/settlements/${settlementId}`).then((r) => r.data),
 };
 
+// Shared Rooms (Hostel / Flat / Villa)
+export const roomsApi = {
+  list: () => api.get('/rooms').then((r) => r.data),
+  create: (payload) => api.post('/rooms', payload).then((r) => r.data),
+  join: (payload) => api.post('/rooms/join', payload).then((r) => r.data),
+  detail: (roomId) => api.get(`/rooms/${roomId}`).then((r) => r.data),
+  update: (roomId, payload) => api.patch(`/rooms/${roomId}`, payload).then((r) => r.data),
+  remove: (roomId) => api.delete(`/rooms/${roomId}`).then((r) => r.data),
+  leave: (roomId) => api.post(`/rooms/${roomId}/leave`).then((r) => r.data),
+  removeMember: (roomId, memberId) =>
+    api.delete(`/rooms/${roomId}/members/${memberId}`).then((r) => r.data),
+
+  createBill: (roomId, payload) =>
+    api.post(`/rooms/${roomId}/bills`, payload).then((r) => r.data),
+  billDetail: (roomId, billId) =>
+    api.get(`/rooms/${roomId}/bills/${billId}`).then((r) => r.data),
+  updateBill: (roomId, billId, payload) =>
+    api.patch(`/rooms/${roomId}/bills/${billId}`, payload).then((r) => r.data),
+  updateBillItem: (roomId, billId, itemId, payload) =>
+    api.patch(`/rooms/${roomId}/bills/${billId}/items/${itemId}`, payload).then((r) => r.data),
+  deleteBillItem: (roomId, billId, itemId) =>
+    api.delete(`/rooms/${roomId}/bills/${billId}/items/${itemId}`).then((r) => r.data),
+  closeBill: (roomId, billId, payload) =>
+    api.post(`/rooms/${roomId}/bills/${billId}/close`, payload).then((r) => r.data),
+  deleteBill: (roomId, billId) =>
+    api.delete(`/rooms/${roomId}/bills/${billId}`).then((r) => r.data),
+
+  createSplit: (roomId, billId, payload) =>
+    api.post(`/rooms/${roomId}/bills/${billId}/splits`, payload).then((r) => r.data),
+  updateSplit: (roomId, billId, sessionId, payload) =>
+    api.patch(`/rooms/${roomId}/bills/${billId}/splits/${sessionId}`, payload).then((r) => r.data),
+  undoSplit: (roomId, billId, sessionId) =>
+    api.delete(`/rooms/${roomId}/bills/${billId}/splits/${sessionId}`).then((r) => r.data),
+
+  createSettlement: (roomId, payload) =>
+    api.post(`/rooms/${roomId}/settlements`, payload).then((r) => r.data),
+  updateSettlement: (roomId, settlementId, payload) =>
+    api.patch(`/rooms/${roomId}/settlements/${settlementId}`, payload).then((r) => r.data),
+  deleteSettlement: (roomId, settlementId) =>
+    api.delete(`/rooms/${roomId}/settlements/${settlementId}`).then((r) => r.data),
+};
+

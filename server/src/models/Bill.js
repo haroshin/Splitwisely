@@ -35,6 +35,22 @@ const billSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    roomId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Room',
+      default: null,
+      index: true,
+    },
+    paidByUserId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    paidByName: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     title: {
       type: String,
       required: true,
@@ -94,6 +110,7 @@ const billSchema = new mongoose.Schema(
 );
 
 billSchema.index({ userId: 1, status: 1, purchaseDate: -1 });
+billSchema.index({ roomId: 1, status: 1, purchaseDate: -1 });
 
 billSchema.methods.recalculateTotals = function recalculateTotals() {
   let total = 0;
