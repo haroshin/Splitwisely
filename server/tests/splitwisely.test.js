@@ -268,5 +268,80 @@ describe('Splitwisely End-to-End API Integration', () => {
     assert.equal(undo.data.bill.remainingAmountPaise, 18000);
     assert.equal(undo.data.bill.usedAmountPaise, 15000);
   });
+
+  it('supports editing bill items, deleting unused items, editing split sessions, editing settlements, and deleting people', async () => {
+    // 1. Edit Mango from ₹100 to ₹120 (used is ₹30 -> remaining becomes ₹90)
+    const editMango = await apiFetch(`/bills/${billId}/items/${mangoItemId}`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: { name: 'Alphonso Mango', totalAmountPaise: 12000 },
+    });
+    assert.equal(editMango.status, 200);
+    const updatedMango = editMango.data.bill.items.find((i) => i._id === mangoItemId);
+    assert.equal(updatedMango.name, 'Alphonso Mango');
+    assert.equal(updatedMango.remainingAmountPaise, 9000);
+
+    // 2. Reject reducing Mango below already-split ₹30
+    const badReduce = await apiFetch(`/bills/${billId}/items/${mangoItemId}`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: { totalAmountPaise: 2000 },
+    });
+    assert.equal(badReduce.status, 400);
+
+    // 3. Add an unused item and delete it
+    const addRes = await apiFetch(`/bills/${billId}`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: { addItems: [{ name: 'Coriander', totalAmountPaise: 1000 }] },
+    });
+    assert.equal(addRes.status, 200);
+    const corianderId = addRes.data.bill.items.find((i) => i.name === 'Coriander')._id;
+
+    const delItem = await apiFetch(`/bills/${billId}/items/${corianderId}`, {
+      method: 'DELETE',
+      token: tokenA,
+    });
+    assert.equal(delItem.status, 200);
+    assert.equal(delItem.data.bill.items.some((i) => i._id === corianderId), false);
+
+    // 4. Edit Split Session #1 (change Mango used from ₹30 -> ₹60)
+    const detail = await apiFetch(`/bills/${billId}`, { token: tokenA });
+    const session1 = detail.data.sessions[0];
+    const editSplit = await apiFetch(`/bills/${billId}/splits/${session1._id}`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: {
+        label: 'Day 1 Lunch (Updated)',
+        splitMode: 'EQUAL',
+        participantKeys: ['SELF', raviId, samId],
+        itemUsages: [
+          { billItemId: mangoItemId, amountPaise: 6000 },
+          { billItemId: chickenItemId, amountPaise: 10000 },
+          { billItemId: tomatoItemId, amountPaise: 2000 },
+        ],
+      },
+    });
+    assert.equal(editSplit.status, 200);
+    assert.equal(editSplit.data.session.totalAmountPaise, 18000);
+    assert.equal(editSplit.data.bill.usedAmountPaise, 18000);
+
+    // 5. Edit settlement & delete person cleanly
+    const ledgerBefore = await apiFetch(`/people/${raviId}/ledger`, { token: tokenA });
+    const settlementId = ledgerBefore.data.settlements[0]._id;
+    const editSt = await apiFetch(`/settlements/${settlementId}`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: { amountPaise: 6000, paymentMethod: 'CASH' },
+    });
+    assert.equal(editSt.status, 200);
+    assert.equal(editSt.data.settlement.amountPaise, 6000);
+
+    const delPerson = await apiFetch(`/people/${samId}`, {
+      method: 'DELETE',
+      token: tokenA,
+    });
+    assert.equal(delPerson.status, 200);
+  });
 });
 

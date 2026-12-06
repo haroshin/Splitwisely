@@ -25,6 +25,11 @@ export const updateBillSchema = z.object({
   addItems: z.array(billItemInputSchema).optional(),
 });
 
+export const updateBillItemSchema = z.object({
+  name: z.string().trim().min(1, 'Item name is required').max(80).optional(),
+  totalAmountPaise: z.number().int().positive('Item amount must be positive').optional(),
+});
+
 export const closeBillSchema = z.object({
   mode: z.enum(['ASSIGN_SELF', 'ARCHIVE']).default('ASSIGN_SELF'),
   sessionDate: z.string().optional(),
@@ -252,5 +257,70 @@ export const deleteBill = asyncHandler(async (req, res) => {
   ]);
 
   res.json({ message: 'Bill and linked split sessions deleted' });
+});
+
+export const updateBillItem = asyncHandler(async (req, res) => {
+  const bill = await Bill.findOne({ _id: req.params.id, userId: req.user._id });
+  if (!bill) throw new AppError('Bill not found', 404);
+
+  const item = bill.items.id(req.params.itemId);
+  if (!item) throw new AppError('Bill item not found', 404);
+
+  if (req.body.totalAmountPaise !== undefined) {
+    if (req.body.totalAmountPaise < item.usedAmountPaise) {
+      throw new AppError(
+        `Cannot reduce "${item.name}" below already-split amount (₹${(item.usedAmountPaise / 100).toFixed(2)})`,
+        400
+      );
+    }
+    item.totalAmountPaise = req.body.totalAmountPaise;
+  }
+
+  const oldName = item.name;
+  if (req.body.name !== undefined) {
+    item.name = req.body.name;
+  }
+
+  if (bill.status === 'ARCHIVED' && item.totalAmountPaise > item.usedAmountPaise) {
+    bill.status = 'OPEN';
+  }
+  bill.recalculateTotals();
+  await bill.save();
+
+  // Keep item name in sync on existing split sessions for this bill
+  if (req.body.name !== undefined && req.body.name !== oldName) {
+    await SplitSession.updateMany(
+      { userId: req.user._id, billId: bill._id, 'itemUsages.billItemId': item._id },
+      { $set: { 'itemUsages.$[elem].itemName': item.name } },
+      { arrayFilters: [{ 'elem.billItemId': item._id }] }
+    );
+  }
+
+  res.json({ bill });
+});
+
+export const deleteBillItem = asyncHandler(async (req, res) => {
+  const bill = await Bill.findOne({ _id: req.params.id, userId: req.user._id });
+  if (!bill) throw new AppError('Bill not found', 404);
+
+  const item = bill.items.id(req.params.itemId);
+  if (!item) throw new AppError('Bill item not found', 404);
+
+  if (item.usedAmountPaise > 0) {
+    throw new AppError(
+      `"${item.name}" already has ₹${(item.usedAmountPaise / 100).toFixed(2)} split. Undo or edit those split sessions first.`,
+      400
+    );
+  }
+
+  if (bill.items.length <= 1) {
+    throw new AppError('A bill must have at least one item. Delete the entire bill instead.', 400);
+  }
+
+  item.deleteOne();
+  bill.recalculateTotals();
+  await bill.save();
+
+  res.json({ bill });
 });
 

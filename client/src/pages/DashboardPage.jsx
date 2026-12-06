@@ -19,8 +19,11 @@ import {
   ShoppingBasket,
   ArrowUpRight,
   Calendar,
+  Pencil,
+  Trash2,
+  ExternalLink,
 } from 'lucide-react';
-import { analyticsApi } from '../api/client';
+import { analyticsApi, expensesApi, getErrorMessage } from '../api/client';
 import {
   CATEGORY_COLORS,
   formatDateShort,
@@ -47,6 +50,7 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
 
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
+  const [editingExpense, setEditingExpense] = useState(null);
   const [billModalOpen, setBillModalOpen] = useState(false);
 
   const loadSummary = useCallback(async () => {
@@ -100,7 +104,10 @@ export default function DashboardPage() {
         <div className="grid grid-cols-2 sm:flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setExpenseModalOpen(true)}
+            onClick={() => {
+              setEditingExpense(null);
+              setExpenseModalOpen(true);
+            }}
             className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2.5 rounded-xl bg-white hover:bg-slate-50 active:bg-slate-100 border border-slate-200 text-slate-800 text-xs sm:text-sm font-semibold shadow-xs transition-all cursor-pointer"
           >
             <Plus className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -376,9 +383,50 @@ export default function DashboardPage() {
                     {exp.category} • {formatDateShort(exp.expenseDate)}
                   </p>
                 </div>
-                <span className="text-sm font-extrabold text-slate-900 shrink-0">
-                  {formatMoney(exp.amountPaise)}
-                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-sm font-extrabold text-slate-900">
+                    {formatMoney(exp.amountPaise)}
+                  </span>
+                  {exp.sourceType === 'SPLIT_SHARE' && exp.billId ? (
+                    <Link
+                      to={`/bills/${exp.billId}`}
+                      title="Edit split on bill"
+                      className="p-1.5 rounded-lg text-emerald-600 hover:bg-emerald-50"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                    </Link>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingExpense(exp);
+                          setExpenseModalOpen(true);
+                        }}
+                        title="Edit expense"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!window.confirm(`Delete "${exp.title}"?`)) return;
+                          try {
+                            await expensesApi.remove(exp._id);
+                            loadSummary();
+                          } catch (err) {
+                            alert(getErrorMessage(err, 'Could not delete expense'));
+                          }
+                        }}
+                        title="Delete expense"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -387,7 +435,11 @@ export default function DashboardPage() {
 
       <ExpenseFormModal
         open={expenseModalOpen}
-        onClose={() => setExpenseModalOpen(false)}
+        onClose={() => {
+          setExpenseModalOpen(false);
+          setEditingExpense(null);
+        }}
+        initialExpense={editingExpense}
         onSaved={loadSummary}
       />
       <CreateBillModal

@@ -28,14 +28,18 @@ import {
   createBill,
   getBillDetail,
   updateBill,
+  updateBillItem,
+  deleteBillItem,
   closeBill,
   deleteBill,
   createBillSchema,
   updateBillSchema,
+  updateBillItemSchema,
   closeBillSchema,
 } from '../controllers/billController.js';
 import {
   createSplitSession,
+  updateSplitSession,
   deleteSplitSession,
   createSplitSessionSchema,
 } from '../controllers/splitController.js';
@@ -43,14 +47,17 @@ import {
   listPeople,
   createPerson,
   updatePerson,
+  deletePerson,
   getPersonLedger,
   createPersonSchema,
   updatePersonSchema,
 } from '../controllers/personController.js';
 import {
   createSettlement,
+  updateSettlement,
   deleteSettlement,
   createSettlementSchema,
+  updateSettlementSchema,
 } from '../controllers/settlementController.js';
 
 const router = Router();
@@ -92,18 +99,23 @@ router.get('/bills', listBills);
 router.post('/bills', validateBody(createBillSchema), createBill);
 router.get('/bills/:id', getBillDetail);
 router.patch('/bills/:id', validateBody(updateBillSchema), updateBill);
+router.patch('/bills/:id/items/:itemId', validateBody(updateBillItemSchema), updateBillItem);
+router.delete('/bills/:id/items/:itemId', deleteBillItem);
 router.post('/bills/:id/close', validateBody(closeBillSchema), closeBill);
 router.delete('/bills/:id', deleteBill);
 
 router.post('/bills/:id/splits', validateBody(createSplitSessionSchema), createSplitSession);
+router.patch('/bills/:id/splits/:sessionId', validateBody(createSplitSessionSchema), updateSplitSession);
 router.delete('/bills/:id/splits/:sessionId', deleteSplitSession);
 
 // People & Settlements
 router.get('/people', listPeople);
 router.post('/people', validateBody(createPersonSchema), createPerson);
 router.patch('/people/:id', validateBody(updatePersonSchema), updatePerson);
+router.delete('/people/:id', deletePerson);
 router.get('/people/:id/ledger', getPersonLedger);
 router.post('/people/:id/settlements', validateBody(createSettlementSchema), createSettlement);
+router.patch('/settlements/:id', validateBody(updateSettlementSchema), updateSettlement);
 router.delete('/settlements/:id', deleteSettlement);
 
 export default router;

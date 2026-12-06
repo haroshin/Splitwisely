@@ -8,10 +8,13 @@ import {
   ArrowRight,
   Search,
   ShoppingBasket,
+  Pencil,
+  Trash2,
 } from 'lucide-react';
 import { billsApi, getErrorMessage } from '../api/client';
 import { formatDateShort, formatMoney } from '../utils/currency';
 import CreateBillModal from '../components/bills/CreateBillModal';
+import EditBillModal from '../components/bills/EditBillModal';
 import SplitSessionModal from '../components/bills/SplitSessionModal';
 
 export default function BillsPage() {
@@ -23,6 +26,7 @@ export default function BillsPage() {
   const [error, setError] = useState('');
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [editTargetBill, setEditTargetBill] = useState(null);
   const [splitTargetBill, setSplitTargetBill] = useState(null);
 
   const loadBills = useCallback(async () => {
@@ -43,6 +47,22 @@ export default function BillsPage() {
     const timer = setTimeout(loadBills, 150);
     return () => clearTimeout(timer);
   }, [loadBills]);
+
+  const handleDeleteBill = async (bill) => {
+    if (
+      !window.confirm(
+        `Delete "${bill.title}" and all its split sessions? Person balances will update automatically.`
+      )
+    ) {
+      return;
+    }
+    try {
+      await billsApi.remove(bill._id);
+      loadBills();
+    } catch (err) {
+      alert(getErrorMessage(err, 'Failed to delete bill'));
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -240,16 +260,34 @@ export default function BillsPage() {
                     Details & history <ArrowRight className="w-3.5 h-3.5" />
                   </Link>
 
-                  {bill.status === 'OPEN' && (
+                  <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setSplitTargetBill(bill)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-xs font-bold shadow-xs cursor-pointer"
+                      onClick={() => setEditTargetBill(bill)}
+                      title="Edit bill"
+                      className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
                     >
-                      <Split className="w-3.5 h-3.5" />
-                      Split Items
+                      <Pencil className="w-4 h-4" />
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteBill(bill)}
+                      title="Delete bill"
+                      className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                    {bill.status === 'OPEN' && (
+                      <button
+                        type="button"
+                        onClick={() => setSplitTargetBill(bill)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-xs font-bold shadow-xs cursor-pointer"
+                      >
+                        <Split className="w-3.5 h-3.5" />
+                        Split Items
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             );
@@ -261,6 +299,13 @@ export default function BillsPage() {
         open={createOpen}
         onClose={() => setCreateOpen(false)}
         onCreated={loadBills}
+      />
+
+      <EditBillModal
+        open={Boolean(editTargetBill)}
+        onClose={() => setEditTargetBill(null)}
+        bill={editTargetBill}
+        onSaved={loadBills}
       />
 
       <SplitSessionModal

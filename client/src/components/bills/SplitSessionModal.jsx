@@ -16,60 +16,113 @@ function dividePaisePreview(totalPaise, keys) {
   return map;
 }
 
-export default function SplitSessionModal({ open, onClose, bill, onSplitCreated }) {
+export default function SplitSessionModal({
+  open,
+  onClose,
+  bill,
+  initialSession = null,
+  onSplitCreated,
+}) {
   const { user } = useAuth();
+  const isEditing = Boolean(initialSession);
+
   const [people, setPeople] = useState([]);
   const [newPersonName, setNewPersonName] = useState('');
   const [addingPerson, setAddingPerson] = useState(false);
 
   const [label, setLabel] = useState('');
   const [sessionDate, setSessionDate] = useState(toInputDate());
-  const [splitMode, setSplitMode] = useState('EQUAL'); // EQUAL | PER_ITEM | CUSTOM
+  const [splitMode, setSplitMode] = useState('EQUAL');
 
-  // Map of billItemId -> string rupee input
   const [usedInputs, setUsedInputs] = useState({});
-  // Selected participant keys: ['SELF', personId, ...]
   const [selectedKeys, setSelectedKeys] = useState(['SELF']);
-  // For PER_ITEM mode: billItemId -> array of participant keys
   const [itemParticipants, setItemParticipants] = useState({});
-  // For CUSTOM mode: participantKey -> string rupee input
   const [customInputs, setCustomInputs] = useState({});
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  const availableItems = useMemo(
-    () => (bill?.items || []).filter((item) => item.remainingAmountPaise > 0),
-    [bill]
-  );
+  // When editing, each item's effective available balance includes what this session previously used
+  const availableItems = useMemo(() => {
+    const oldUsageMap = new Map(
+      (initialSession?.itemUsages || []).map((u) => [String(u.billItemId), u.amountPaise])
+    );
+    return (bill?.items || [])
+      .map((item) => {
+        const oldUsed = oldUsageMap.get(String(item._id)) || 0;
+        return {
+          ...item,
+          effectiveRemainingPaise: item.remainingAmountPaise + oldUsed,
+        };
+      })
+      .filter((item) => item.effectiveRemainingPaise > 0);
+  }, [bill, initialSession]);
 
   useEffect(() => {
     if (!open || !bill) return;
     setError('');
-    setLabel('');
-    setSessionDate(toInputDate());
-    setSplitMode('EQUAL');
-    setSelectedKeys(['SELF']);
-    setCustomInputs({});
 
-    const initialUsed = {};
-    const initialItemParts = {};
-    for (const item of bill.items || []) {
-      if (item.remainingAmountPaise > 0) {
-        initialUsed[item._id] = '';
-        initialItemParts[item._id] = ['SELF'];
+    if (initialSession) {
+      setLabel(initialSession.label || '');
+      setSessionDate(toInputDate(initialSession.sessionDate));
+      setSplitMode(initialSession.splitMode || 'EQUAL');
+
+      const keysFromAlloc = (initialSession.allocations || [])
+        .map((a) => (a.isSelf ? 'SELF' : a.personId ? String(a.personId) : null))
+        .filter(Boolean);
+      const uniqueKeys = keysFromAlloc.length > 0 ? [...new Set(keysFromAlloc)] : ['SELF'];
+      setSelectedKeys(uniqueKeys);
+
+      const initUsed = {};
+      const initItemParts = {};
+      const oldUsageMap = new Map(
+        (initialSession.itemUsages || []).map((u) => [String(u.billItemId), u])
+      );
+      for (const item of bill.items || []) {
+        const oldU = oldUsageMap.get(String(item._id));
+        if (oldU) {
+          initUsed[item._id] = String(paiseToRupees(oldU.amountPaise));
+          initItemParts[item._id] =
+            oldU.participantKeys?.length > 0 ? oldU.participantKeys : uniqueKeys;
+        } else if (item.remainingAmountPaise > 0) {
+          initUsed[item._id] = '';
+          initItemParts[item._id] = uniqueKeys;
+        }
       }
+      setUsedInputs(initUsed);
+      setItemParticipants(initItemParts);
+
+      const initCustom = {};
+      for (const a of initialSession.allocations || []) {
+        const k = a.isSelf ? 'SELF' : a.personId ? String(a.personId) : null;
+        if (k) initCustom[k] = String(paiseToRupees(a.shareAmountPaise));
+      }
+      setCustomInputs(initCustom);
+    } else {
+      setLabel('');
+      setSessionDate(toInputDate());
+      setSplitMode('EQUAL');
+      setSelectedKeys(['SELF']);
+      setCustomInputs({});
+
+      const initialUsed = {};
+      const initialItemParts = {};
+      for (const item of bill.items || []) {
+        if (item.remainingAmountPaise > 0) {
+          initialUsed[item._id] = '';
+          initialItemParts[item._id] = ['SELF'];
+        }
+      }
+      setUsedInputs(initialUsed);
+      setItemParticipants(initialItemParts);
     }
-    setUsedInputs(initialUsed);
-    setItemParticipants(initialItemParts);
 
     peopleApi
       .list()
       .then((data) => setPeople(data.people || []))
       .catch(() => {});
-  }, [open, bill]);
+  }, [open, bill, initialSession]);
 
-  // Keep per-item participants synced when global selectedKeys change (if item didn't customize)
   const toggleGlobalParticipant = (key) => {
     setSelectedKeys((prev) => {
       const next = prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key];
@@ -106,7 +159,6 @@ export default function SplitSessionModal({ open, onClose, bill, onSplitCreated 
       const created = data.person;
       setPeople((prev) => [...prev, created]);
       setNewPersonName('');
-      // Auto-select newly added person
       toggleGlobalParticipant(created._id);
     } catch (err) {
       setError(getErrorMessage(err, 'Could not add person'));
@@ -116,10 +168,9 @@ export default function SplitSessionModal({ open, onClose, bill, onSplitCreated 
   };
 
   const setItemFraction = (item, fraction) => {
+    const maxPaise = item.effectiveRemainingPaise;
     const targetPaise =
-      fraction === 1
-        ? item.remainingAmountPaise
-        : Math.max(1, Math.round(item.remainingAmountPaise * fraction));
+      fraction === 1 ? maxPaise : Math.max(1, Math.round(maxPaise * fraction));
     setUsedInputs((prev) => ({
       ...prev,
       [item._id]: String(paiseToRupees(targetPaise)),
@@ -129,12 +180,11 @@ export default function SplitSessionModal({ open, onClose, bill, onSplitCreated 
   const useAllRemaining = () => {
     const next = {};
     for (const item of availableItems) {
-      next[item._id] = String(paiseToRupees(item.remainingAmountPaise));
+      next[item._id] = String(paiseToRupees(item.effectiveRemainingPaise));
     }
     setUsedInputs(next);
   };
 
-  // Active item usages with positive amounts
   const activeUsages = useMemo(() => {
     return availableItems
       .map((item) => {
@@ -143,7 +193,7 @@ export default function SplitSessionModal({ open, onClose, bill, onSplitCreated 
           billItemId: item._id,
           itemName: item.name,
           amountPaise,
-          remainingAmountPaise: item.remainingAmountPaise,
+          effectiveRemainingPaise: item.effectiveRemainingPaise,
           participantKeys: itemParticipants[item._id] || selectedKeys,
         };
       })
@@ -157,7 +207,6 @@ export default function SplitSessionModal({ open, onClose, bill, onSplitCreated 
     return people.find((p) => p._id === key)?.name || 'Person';
   };
 
-  // Live preview of each person's share
   const previewShares = useMemo(() => {
     const totals = {};
     if (sessionTotalPaise <= 0) return totals;
@@ -175,7 +224,6 @@ export default function SplitSessionModal({ open, onClose, bill, onSplitCreated 
       }
       return totals;
     }
-    // CUSTOM
     for (const k of selectedKeys) {
       totals[k] = rupeesToPaise(customInputs[k]);
     }
@@ -207,9 +255,9 @@ export default function SplitSessionModal({ open, onClose, bill, onSplitCreated 
     }
 
     for (const u of activeUsages) {
-      if (u.amountPaise > u.remainingAmountPaise) {
+      if (u.amountPaise > u.effectiveRemainingPaise) {
         setError(
-          `${u.itemName} exceeds remaining balance (${formatMoney(u.remainingAmountPaise)} left)`
+          `${u.itemName} exceeds available balance (${formatMoney(u.effectiveRemainingPaise)} max)`
         );
         return;
       }
@@ -249,7 +297,9 @@ export default function SplitSessionModal({ open, onClose, bill, onSplitCreated 
           : {}),
       };
 
-      const data = await billsApi.createSplit(bill._id, payload);
+      const data = isEditing
+        ? await billsApi.updateSplit(bill._id, initialSession._id, payload)
+        : await billsApi.createSplit(bill._id, payload);
       onSplitCreated?.(data);
       onClose?.();
     } catch (err) {
@@ -265,7 +315,7 @@ export default function SplitSessionModal({ open, onClose, bill, onSplitCreated 
     <Modal
       open={open}
       onClose={onClose}
-      title={`Split Items — ${bill.title}`}
+      title={isEditing ? `Edit Split — ${bill.title}` : `Split Items — ${bill.title}`}
       subtitle={`Remaining on bill: ${formatMoney(bill.remainingAmountPaise)} of ${formatMoney(bill.totalAmountPaise)}`}
       maxWidth="max-w-2xl"
     >
@@ -276,7 +326,6 @@ export default function SplitSessionModal({ open, onClose, bill, onSplitCreated 
           </div>
         )}
 
-        {/* Session Label + Date */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -302,11 +351,10 @@ export default function SplitSessionModal({ open, onClose, bill, onSplitCreated 
           </div>
         </div>
 
-        {/* Step 1: Pick used portion of each item */}
         <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
           <div className="flex items-center justify-between mb-3">
             <div>
-              <h3 className="text-sm font-bold text-slate-900">1. How much was used today?</h3>
+              <h3 className="text-sm font-bold text-slate-900">1. How much was used?</h3>
               <p className="text-xs text-slate-500">
                 Leave unused items blank — they stay in Active Bills for later.
               </p>
@@ -316,14 +364,14 @@ export default function SplitSessionModal({ open, onClose, bill, onSplitCreated 
               onClick={useAllRemaining}
               className="px-2.5 py-1 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-800 text-xs font-semibold transition-colors cursor-pointer"
             >
-              Use all remaining
+              Use all available
             </button>
           </div>
 
           <div className="space-y-2.5">
             {availableItems.map((item) => {
               const enteredPaise = rupeesToPaise(usedInputs[item._id]);
-              const overLimit = enteredPaise > item.remainingAmountPaise;
+              const overLimit = enteredPaise > item.effectiveRemainingPaise;
               return (
                 <div
                   key={item._id}
@@ -335,7 +383,7 @@ export default function SplitSessionModal({ open, onClose, bill, onSplitCreated 
                         {item.name}
                       </span>
                       <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
-                        {formatMoney(item.remainingAmountPaise)} left
+                        {formatMoney(item.effectiveRemainingPaise)} avail
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-400 mt-0.5">
@@ -369,7 +417,7 @@ export default function SplitSessionModal({ open, onClose, bill, onSplitCreated 
                         inputMode="decimal"
                         step="0.01"
                         min="0"
-                        max={paiseToRupees(item.remainingAmountPaise)}
+                        max={paiseToRupees(item.effectiveRemainingPaise)}
                         value={usedInputs[item._id] ?? ''}
                         onChange={(e) =>
                           setUsedInputs((prev) => ({ ...prev, [item._id]: e.target.value }))
@@ -398,7 +446,6 @@ export default function SplitSessionModal({ open, onClose, bill, onSplitCreated 
           </div>
         </div>
 
-        {/* Step 2: Select people */}
         <div className="rounded-2xl border border-slate-200 p-4">
           <div className="flex items-center justify-between gap-2 mb-3">
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
@@ -411,29 +458,29 @@ export default function SplitSessionModal({ open, onClose, bill, onSplitCreated 
           </div>
 
           <div className="flex flex-wrap gap-2 mb-3">
-            {[{ key: 'SELF', name: `${user?.name || 'Me'} (You)` }, ...people.map((p) => ({ key: p._id, name: p.name }))].map(
-              (person) => {
-                const active = selectedKeys.includes(person.key);
-                return (
-                  <button
-                    key={person.key}
-                    type="button"
-                    onClick={() => toggleGlobalParticipant(person.key)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-all cursor-pointer ${
-                      active
-                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                        : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300'
-                    }`}
-                  >
-                    {active && <Check className="w-3.5 h-3.5" />}
-                    {person.name}
-                  </button>
-                );
-              }
-            )}
+            {[
+              { key: 'SELF', name: `${user?.name || 'Me'} (You)` },
+              ...people.map((p) => ({ key: p._id, name: p.name })),
+            ].map((person) => {
+              const active = selectedKeys.includes(person.key);
+              return (
+                <button
+                  key={person.key}
+                  type="button"
+                  onClick={() => toggleGlobalParticipant(person.key)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-all cursor-pointer ${
+                    active
+                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                      : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300'
+                  }`}
+                >
+                  {active && <Check className="w-3.5 h-3.5" />}
+                  {person.name}
+                </button>
+              );
+            })}
           </div>
 
-          {/* Inline quick add person */}
           <div className="flex items-center gap-2">
             <input
               type="text"
@@ -459,7 +506,6 @@ export default function SplitSessionModal({ open, onClose, bill, onSplitCreated 
           </div>
         </div>
 
-        {/* Step 3: Split Mode */}
         <div className="rounded-2xl border border-slate-200 p-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
@@ -511,7 +557,9 @@ export default function SplitSessionModal({ open, onClose, bill, onSplitCreated 
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {selectedKeys.map((k) => {
-                        const included = (itemParticipants[u.billItemId] || selectedKeys).includes(k);
+                        const included = (itemParticipants[u.billItemId] || selectedKeys).includes(
+                          k
+                        );
                         return (
                           <button
                             key={k}
@@ -555,6 +603,7 @@ export default function SplitSessionModal({ open, onClose, bill, onSplitCreated 
                     </span>
                     <input
                       type="number"
+                      inputMode="decimal"
                       step="0.01"
                       min="0"
                       value={customInputs[k] ?? ''}
@@ -580,7 +629,6 @@ export default function SplitSessionModal({ open, onClose, bill, onSplitCreated 
             </div>
           )}
 
-          {/* Live Share Preview */}
           {sessionTotalPaise > 0 && selectedKeys.length > 0 && (
             <div className="rounded-xl bg-emerald-50/70 border border-emerald-100 p-3">
               <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900 mb-2">
@@ -619,11 +667,14 @@ export default function SplitSessionModal({ open, onClose, bill, onSplitCreated 
             disabled={saving || sessionTotalPaise <= 0}
             className="w-full sm:w-auto px-5 py-2.5 sm:py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-50 text-white text-sm font-semibold shadow-sm cursor-pointer"
           >
-            {saving ? 'Recording Split...' : `Record Split (${formatMoney(sessionTotalPaise)})`}
+            {saving
+              ? 'Saving...'
+              : isEditing
+                ? `Save Split (${formatMoney(sessionTotalPaise)})`
+                : `Record Split (${formatMoney(sessionTotalPaise)})`}
           </button>
         </div>
       </form>
     </Modal>
   );
 }
-

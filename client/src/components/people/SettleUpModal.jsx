@@ -3,7 +3,15 @@ import Modal from '../common/Modal';
 import { peopleApi, getErrorMessage } from '../../api/client';
 import { formatMoney, paiseToRupees, rupeesToPaise, toInputDate } from '../../utils/currency';
 
-export default function SettleUpModal({ open, onClose, person, pendingPaise = 0, onSettled }) {
+export default function SettleUpModal({
+  open,
+  onClose,
+  person,
+  pendingPaise = 0,
+  initialSettlement = null,
+  onSettled,
+}) {
+  const isEditing = Boolean(initialSettlement);
   const [amount, setAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('UPI');
   const [settledAt, setSettledAt] = useState(toInputDate());
@@ -14,11 +22,18 @@ export default function SettleUpModal({ open, onClose, person, pendingPaise = 0,
   useEffect(() => {
     if (!open) return;
     setError('');
-    setAmount(pendingPaise > 0 ? String(paiseToRupees(pendingPaise)) : '');
-    setPaymentMethod('UPI');
-    setSettledAt(toInputDate());
-    setNotes('');
-  }, [open, pendingPaise]);
+    if (initialSettlement) {
+      setAmount(String(paiseToRupees(initialSettlement.amountPaise)));
+      setPaymentMethod(initialSettlement.paymentMethod || 'UPI');
+      setSettledAt(toInputDate(initialSettlement.settledAt));
+      setNotes(initialSettlement.notes || '');
+    } else {
+      setAmount(pendingPaise > 0 ? String(paiseToRupees(pendingPaise)) : '');
+      setPaymentMethod('UPI');
+      setSettledAt(toInputDate());
+      setNotes('');
+    }
+  }, [open, pendingPaise, initialSettlement]);
 
   if (!person) return null;
 
@@ -33,16 +48,21 @@ export default function SettleUpModal({ open, onClose, person, pendingPaise = 0,
 
     setSaving(true);
     try {
-      await peopleApi.settle(person._id, {
+      const payload = {
         amountPaise,
         paymentMethod,
         settledAt: `${settledAt}T12:00:00`,
         notes: notes.trim(),
-      });
+      };
+      if (isEditing) {
+        await peopleApi.updateSettlement(initialSettlement._id, payload);
+      } else {
+        await peopleApi.settle(person._id, payload);
+      }
       onSettled?.();
       onClose?.();
     } catch (err) {
-      setError(getErrorMessage(err, 'Failed to record payment'));
+      setError(getErrorMessage(err, 'Failed to save payment'));
     } finally {
       setSaving(false);
     }
@@ -52,7 +72,7 @@ export default function SettleUpModal({ open, onClose, person, pendingPaise = 0,
     <Modal
       open={open}
       onClose={onClose}
-      title={`Record Payment from ${person.name}`}
+      title={isEditing ? `Edit Payment — ${person.name}` : `Record Payment from ${person.name}`}
       subtitle={`Current pending balance: ${formatMoney(Math.max(0, pendingPaise))}`}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -65,7 +85,7 @@ export default function SettleUpModal({ open, onClose, person, pendingPaise = 0,
         <div>
           <div className="flex items-center justify-between mb-1">
             <label className="text-xs font-semibold text-slate-700">Amount Received (₹)</label>
-            {pendingPaise > 0 && (
+            {!isEditing && pendingPaise > 0 && (
               <button
                 type="button"
                 onClick={() => setAmount(String(paiseToRupees(pendingPaise)))}
@@ -140,11 +160,10 @@ export default function SettleUpModal({ open, onClose, person, pendingPaise = 0,
             disabled={saving}
             className="w-full sm:w-auto px-5 py-2.5 sm:py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-sm font-semibold shadow-sm cursor-pointer"
           >
-            {saving ? 'Recording...' : 'Confirm Payment'}
+            {saving ? 'Saving...' : isEditing ? 'Save Changes' : 'Confirm Payment'}
           </button>
         </div>
       </form>
     </Modal>
   );
 }
-

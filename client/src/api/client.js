@@ -42,10 +42,16 @@ export const billsApi = {
   create: (payload) => api.post('/bills', payload).then((r) => r.data),
   detail: (id) => api.get(`/bills/${id}`).then((r) => r.data),
   update: (id, payload) => api.patch(`/bills/${id}`, payload).then((r) => r.data),
+  updateItem: (billId, itemId, payload) =>
+    api.patch(`/bills/${billId}/items/${itemId}`, payload).then((r) => r.data),
+  deleteItem: (billId, itemId) =>
+    api.delete(`/bills/${billId}/items/${itemId}`).then((r) => r.data),
   close: (id, payload) => api.post(`/bills/${id}/close`, payload).then((r) => r.data),
   remove: (id) => api.delete(`/bills/${id}`).then((r) => r.data),
   createSplit: (billId, payload) =>
     api.post(`/bills/${billId}/splits`, payload).then((r) => r.data),
+  updateSplit: (billId, sessionId, payload) =>
+    api.patch(`/bills/${billId}/splits/${sessionId}`, payload).then((r) => r.data),
   undoSplit: (billId, sessionId) =>
     api.delete(`/bills/${billId}/splits/${sessionId}`).then((r) => r.data),
 };
@@ -55,9 +61,12 @@ export const peopleApi = {
   list: (params) => api.get('/people', { params }).then((r) => r.data),
   create: (payload) => api.post('/people', payload).then((r) => r.data),
   update: (id, payload) => api.patch(`/people/${id}`, payload).then((r) => r.data),
+  remove: (id) => api.delete(`/people/${id}`).then((r) => r.data),
   ledger: (id) => api.get(`/people/${id}/ledger`).then((r) => r.data),
   settle: (personId, payload) =>
     api.post(`/people/${personId}/settlements`, payload).then((r) => r.data),
+  updateSettlement: (settlementId, payload) =>
+    api.patch(`/settlements/${settlementId}`, payload).then((r) => r.data),
   deleteSettlement: (settlementId) =>
     api.delete(`/settlements/${settlementId}`).then((r) => r.data),
 };

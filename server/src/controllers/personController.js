@@ -92,6 +92,24 @@ export const updatePerson = asyncHandler(async (req, res) => {
   res.json({ person });
 });
 
+export const deletePerson = asyncHandler(async (req, res) => {
+  const person = await Person.findOne({ _id: req.params.id, userId: req.user._id });
+  if (!person) throw new AppError('Person not found', 404);
+
+  // Detach personId from historical split allocations while keeping personName snapshot intact
+  await Promise.all([
+    SplitSession.updateMany(
+      { userId: req.user._id, 'allocations.personId': person._id },
+      { $set: { 'allocations.$[elem].personId': null } },
+      { arrayFilters: [{ 'elem.personId': person._id }] }
+    ),
+    Settlement.deleteMany({ userId: req.user._id, personId: person._id }),
+    person.deleteOne(),
+  ]);
+
+  res.json({ message: 'Person deleted' });
+});
+
 export const getPersonLedger = asyncHandler(async (req, res) => {
   const person = await Person.findOne({ _id: req.params.id, userId: req.user._id }).lean();
   if (!person) throw new AppError('Person not found', 404);

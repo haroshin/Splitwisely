@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { UserPlus, HandCoins, ArrowRight, Users } from 'lucide-react';
+import { UserPlus, HandCoins, ArrowRight, Users, Pencil, Trash2 } from 'lucide-react';
 import { peopleApi, getErrorMessage } from '../api/client';
 import { formatMoney, getInitials } from '../utils/currency';
 import PersonFormModal from '../components/people/PersonFormModal';
@@ -13,6 +13,7 @@ export default function PeoplePage() {
   const [error, setError] = useState('');
 
   const [personModalOpen, setPersonModalOpen] = useState(false);
+  const [editingPerson, setEditingPerson] = useState(null);
   const [settleTarget, setSettleTarget] = useState(null);
 
   const loadPeople = useCallback(async () => {
@@ -33,6 +34,22 @@ export default function PeoplePage() {
     loadPeople();
   }, [loadPeople]);
 
+  const handleDeletePerson = async (person) => {
+    if (
+      !window.confirm(
+        `Delete "${person.name}" from your people list? Past bill split records will still show their name, and their settlements will be removed.`
+      )
+    ) {
+      return;
+    }
+    try {
+      await peopleApi.remove(person._id);
+      loadPeople();
+    } catch (err) {
+      alert(getErrorMessage(err, 'Failed to delete person'));
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -46,7 +63,10 @@ export default function PeoplePage() {
         </div>
         <button
           type="button"
-          onClick={() => setPersonModalOpen(true)}
+          onClick={() => {
+            setEditingPerson(null);
+            setPersonModalOpen(true);
+          }}
           className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-sm font-semibold shadow-sm cursor-pointer"
         >
           <UserPlus className="w-4 h-4" />
@@ -121,6 +141,27 @@ export default function PeoplePage() {
                       </p>
                     </div>
                   </div>
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingPerson(person);
+                        setPersonModalOpen(true);
+                      }}
+                      title="Edit person"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    >
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeletePerson(person)}
+                      title="Delete person"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-3 gap-2 text-center bg-slate-50 rounded-xl p-2.5 border border-slate-100">
@@ -171,7 +212,11 @@ export default function PeoplePage() {
 
       <PersonFormModal
         open={personModalOpen}
-        onClose={() => setPersonModalOpen(false)}
+        onClose={() => {
+          setPersonModalOpen(false);
+          setEditingPerson(null);
+        }}
+        initialPerson={editingPerson}
         onSaved={loadPeople}
       />
 

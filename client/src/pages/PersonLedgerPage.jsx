@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Copy,
@@ -16,12 +16,14 @@ import PersonFormModal from '../components/people/PersonFormModal';
 
 export default function PersonLedgerPage() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
 
   const [settleOpen, setSettleOpen] = useState(false);
+  const [editingSettlement, setEditingSettlement] = useState(null);
   const [editOpen, setEditOpen] = useState(false);
 
   const loadLedger = useCallback(async () => {
@@ -59,6 +61,22 @@ export default function PersonLedgerPage() {
       loadLedger();
     } catch (err) {
       alert(getErrorMessage(err, 'Failed to delete settlement'));
+    }
+  };
+
+  const handleDeletePerson = async () => {
+    if (
+      !window.confirm(
+        `Delete "${data?.person?.name}"? Past bill splits will keep their name for reference, and their payment history will be removed.`
+      )
+    ) {
+      return;
+    }
+    try {
+      await peopleApi.remove(id);
+      navigate('/people');
+    } catch (err) {
+      alert(getErrorMessage(err, 'Failed to delete person'));
     }
   };
 
@@ -132,8 +150,18 @@ export default function PersonLedgerPage() {
           </button>
           <button
             type="button"
-            onClick={() => setSettleOpen(true)}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm cursor-pointer"
+            onClick={handleDeletePerson}
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 hover:border-rose-200 hover:bg-rose-50 text-slate-500 hover:text-rose-600 text-xs font-semibold cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" /> Delete
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingSettlement(null);
+              setSettleOpen(true);
+            }}
+            className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm cursor-pointer"
           >
             <HandCoins className="w-4 h-4" /> Record Payment
           </button>
@@ -250,14 +278,27 @@ export default function PersonLedgerPage() {
                     {st.notes ? ` • ${st.notes}` : ''}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleDeleteSettlement(st)}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                  title="Delete payment"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingSettlement(st);
+                      setSettleOpen(true);
+                    }}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    title="Edit payment"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteSettlement(st)}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                    title="Delete payment"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -285,9 +326,13 @@ export default function PersonLedgerPage() {
 
       <SettleUpModal
         open={settleOpen}
-        onClose={() => setSettleOpen(false)}
+        onClose={() => {
+          setSettleOpen(false);
+          setEditingSettlement(null);
+        }}
         person={person}
         pendingPaise={summary.netPendingPaise}
+        initialSettlement={editingSettlement}
         onSettled={loadLedger}
       />
 
