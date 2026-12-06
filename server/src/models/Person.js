@@ -41,6 +41,26 @@ const personSchema = new mongoose.Schema(
       type: String,
       default: () => AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)],
     },
+    linkedUserId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    linkedRoomId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Room',
+      default: null,
+    },
+    linkedMemberName: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    linkedRoomName: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     isArchived: {
       type: Boolean,
       default: false,

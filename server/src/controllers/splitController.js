@@ -65,6 +65,17 @@ async function buildParticipantMap({ user, participantKeys, itemUsages, customAl
       : [],
   ]);
 
+  // Also load any rooms referenced by linked personal contacts (e.g., Suru -> Sooraj in Villa 4B)
+  const linkedRoomIds = peopleDocs
+    .map((p) => p.linkedRoomId?.toString())
+    .filter((id) => id && !roomIds.has(id));
+  const extraRooms =
+    linkedRoomIds.length > 0
+      ? await Room.find({ _id: { $in: [...new Set(linkedRoomIds)] }, 'members.userId': user._id }).lean()
+      : [];
+
+  const roomById = new Map([...roomDocs, ...extraRooms].map((r) => [r._id.toString(), r]));
+
   const participantMap = new Map();
   participantMap.set('SELF', {
     isSelf: true,
@@ -75,16 +86,22 @@ async function buildParticipantMap({ user, participantKeys, itemUsages, customAl
   });
 
   for (const p of peopleDocs) {
+    const linkedRoom = p.linkedRoomId ? roomById.get(p.linkedRoomId.toString()) : null;
+    const isValidLink =
+      linkedRoom &&
+      p.linkedUserId &&
+      linkedRoom.members.some((m) => m.userId.toString() === p.linkedUserId.toString());
+
     participantMap.set(p._id.toString(), {
       isSelf: false,
       personId: p._id,
-      memberUserId: null,
-      roomId: null,
+      memberUserId: isValidLink ? p.linkedUserId : null,
+      roomId: isValidLink ? linkedRoom._id : null,
+      roomName: isValidLink ? linkedRoom.name : '',
       personName: p.name,
     });
   }
 
-  const roomById = new Map(roomDocs.map((r) => [r._id.toString(), r]));
   for (const ref of roomRefs) {
     const room = roomById.get(ref.roomId);
     if (!room) continue;

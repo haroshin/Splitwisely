@@ -35,6 +35,12 @@ const settlementSchema = new mongoose.Schema(
       maxlength: 250,
       default: '',
     },
+    roomSettlementId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'RoomSettlement',
+      default: null,
+      index: true,
+    },
   },
   { timestamps: true }
 );

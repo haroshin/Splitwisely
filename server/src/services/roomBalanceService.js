@@ -1,4 +1,5 @@
 import Bill from '../models/Bill.js';
+import Person from '../models/Person.js';
 import SplitSession from '../models/SplitSession.js';
 import RoomSettlement from '../models/RoomSettlement.js';
 
@@ -16,7 +17,7 @@ function formatINR(paise = 0) {
 export async function computeMyRoomBalances(room, currentUserId) {
   const meId = currentUserId.toString();
 
-  const [sessions, settlements] = await Promise.all([
+  const [sessions, settlements, linkedPeople] = await Promise.all([
     SplitSession.find({
       $or: [{ roomId: room._id }, { 'allocations.roomId': room._id }],
     })
@@ -28,7 +29,19 @@ export async function computeMyRoomBalances(room, currentUserId) {
     })
       .sort({ settledAt: -1, createdAt: -1 })
       .lean(),
+    Person.find({
+      userId: currentUserId,
+      linkedRoomId: room._id,
+      linkedUserId: { $ne: null },
+    })
+      .select('name linkedUserId')
+      .lean(),
   ]);
+
+  // Map of linked roommate userId -> personal nickname (e.g., Sooraj's userId -> "Suru")
+  const nicknameMap = new Map(
+    linkedPeople.map((p) => [p.linkedUserId.toString(), { personId: p._id.toString(), nickname: p.name }])
+  );
 
   const billIds = [...new Set(sessions.map((s) => s.billId?.toString()).filter(Boolean))];
   const bills =
@@ -43,9 +56,12 @@ export async function computeMyRoomBalances(room, currentUserId) {
     const key = uid.toString();
     if (!pairwise.has(key)) {
       const m = (room.members || []).find((x) => x.userId.toString() === key);
+      const nick = nicknameMap.get(key);
       pairwise.set(key, {
         userId: key,
         name: m?.name || fallbackName,
+        nickname: nick?.nickname || '',
+        linkedPersonId: nick?.personId || null,
         email: m?.email || '',
         avatarUrl: m?.avatarUrl || '',
         theyOweMePaise: 0,

@@ -65,7 +65,18 @@ export default function SplitSessionModal({
       .filter((item) => item.effectiveRemainingPaise > 0);
   }, [bill, initialSession]);
 
-  // Flat list of roommates across user's joined rooms (excluding self)
+  // Track which roommate accounts are already linked to a personal contact (avoid duplicate buttons)
+  const linkedRoomMemberKeys = useMemo(() => {
+    const set = new Set();
+    for (const p of people) {
+      if (p.linkedRoomId && p.linkedUserId) {
+        set.add(`ROOM:${p.linkedRoomId}:${p.linkedUserId}`);
+      }
+    }
+    return set;
+  }, [people]);
+
+  // Flat list of unlinked roommates across user's joined rooms (excluding self & already-linked contacts)
   const roomGroups = useMemo(() => {
     return (rooms || [])
       .map((r) => ({
@@ -77,10 +88,11 @@ export default function SplitSessionModal({
             key: `ROOM:${r._id}:${m.userId}`,
             name: m.name,
             roomName: r.name,
-          })),
+          }))
+          .filter((m) => !linkedRoomMemberKeys.has(m.key)),
       }))
       .filter((g) => g.members.length > 0);
-  }, [rooms, user]);
+  }, [rooms, user, linkedRoomMemberKeys]);
 
   useEffect(() => {
     if (!open || !bill) return;
@@ -533,11 +545,15 @@ export default function SplitSessionModal({
             </div>
           )}
 
-          {/* Self + Personal contacts */}
+          {/* Self + Personal contacts (linked contacts show their Room badge) */}
           <div className="flex flex-wrap gap-2">
             {[
-              { key: 'SELF', name: `${user?.name || 'Me'} (You)` },
-              ...people.map((p) => ({ key: p._id, name: p.name })),
+              { key: 'SELF', name: `${user?.name || 'Me'} (You)`, linkedRoomName: '' },
+              ...people.map((p) => ({
+                key: p._id,
+                name: p.name,
+                linkedRoomName: p.linkedRoomId ? p.linkedRoomName : '',
+              })),
             ].map((person) => {
               const active = selectedKeys.includes(person.key);
               return (
@@ -547,12 +563,23 @@ export default function SplitSessionModal({
                   onClick={() => toggleGlobalParticipant(person.key)}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-all cursor-pointer ${
                     active
-                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                      ? person.linkedRoomName
+                        ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                        : 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
                       : 'bg-white text-slate-700 border-slate-200 hover:border-emerald-300'
                   }`}
                 >
                   {active && <Check className="w-3.5 h-3.5" />}
                   {person.name}
+                  {person.linkedRoomName && (
+                    <span
+                      className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                        active ? 'bg-indigo-500 text-indigo-50' : 'bg-indigo-50 text-indigo-700'
+                      }`}
+                    >
+                      {person.linkedRoomName}
+                    </span>
+                  )}
                 </button>
               );
             })}

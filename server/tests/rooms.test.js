@@ -249,4 +249,106 @@ describe('Shared Rooms — Personal Pairwise Balances (Owed to Me / I Need to Pa
     });
     assert.equal(kiranDash.data.kpis.myExpensesPaise, 0);
   });
+
+  it('links a personal contact nickname ("Suru") to a roommate account ("Sooraj") and syncs past + future splits & settlements', async () => {
+    // 1. Arjun creates personal contact "Suru" & splits a ₹100 bill BEFORE linking
+    const suruRes = await apiFetch('/people', {
+      method: 'POST',
+      token: arjun.token,
+      body: { name: 'Suru' },
+    });
+    assert.equal(suruRes.status, 201);
+    const suruId = suruRes.data.person._id;
+
+    const bill1 = await apiFetch('/bills', {
+      method: 'POST',
+      token: arjun.token,
+      body: {
+        title: 'Fruits',
+        category: 'Groceries',
+        items: [{ name: 'Apples', totalAmountPaise: 10000 }],
+      },
+    });
+    await apiFetch(`/bills/${bill1.data.bill._id}/splits`, {
+      method: 'POST',
+      token: arjun.token,
+      body: {
+        label: 'Before link',
+        sessionDate: '2026-12-06T11:00:00',
+        splitMode: 'EQUAL',
+        participantKeys: ['SELF', suruId],
+        itemUsages: [{ billItemId: bill1.data.bill.items[0]._id, amountPaise: 10000 }],
+      },
+    });
+
+    // 2. Sooraj signs up with his real name "Sooraj" and joins Villa 4B
+    const regSooraj = await apiFetch('/auth/register', {
+      method: 'POST',
+      body: { name: 'Sooraj', email: 'sooraj.room@example.com', password: 'password123' },
+    });
+    const sooraj = { token: regSooraj.data.token, id: regSooraj.data.user.id };
+
+    await apiFetch('/rooms/join', {
+      method: 'POST',
+      token: sooraj.token,
+      body: { inviteCode, passcode: '4455' },
+    });
+
+    // 3. Arjun links "Suru" -> "Sooraj" in Villa 4B
+    const linkRes = await apiFetch(`/people/${suruId}`, {
+      method: 'PATCH',
+      token: arjun.token,
+      body: { linkedRoomId: roomId, linkedUserId: sooraj.id },
+    });
+    assert.equal(linkRes.status, 200);
+    assert.equal(linkRes.data.person.linkedMemberName, 'Sooraj');
+
+    // 4. Retroactive sync check: Sooraj immediately sees "Pay Arjun ₹50" + ₹50 in his Expenses!
+    const soorajRoom1 = await apiFetch(`/rooms/${roomId}`, { token: sooraj.token });
+    assert.equal(soorajRoom1.data.iNeedToPay.length, 1);
+    assert.equal(soorajRoom1.data.iNeedToPay[0].userId, arjun.id);
+    assert.equal(soorajRoom1.data.iNeedToPay[0].amountPaise, 5000);
+
+    const arjunRoom1 = await apiFetch(`/rooms/${roomId}`, { token: arjun.token });
+    const soorajEntry = arjunRoom1.data.owedToMe.find((p) => p.userId === sooraj.id);
+    assert.equal(soorajEntry.name, 'Sooraj');
+    assert.equal(soorajEntry.nickname, 'Suru');
+    assert.equal(soorajEntry.amountPaise, 5000);
+
+    // 5. Future split using "Suru" (₹60 -> ₹30 each) auto-updates Sooraj to ₹80!
+    const bill2 = await apiFetch('/bills', {
+      method: 'POST',
+      token: arjun.token,
+      body: {
+        title: 'Milk',
+        category: 'Groceries',
+        items: [{ name: 'Milk Pack', totalAmountPaise: 6000 }],
+      },
+    });
+    await apiFetch(`/bills/${bill2.data.bill._id}/splits`, {
+      method: 'POST',
+      token: arjun.token,
+      body: {
+        label: 'After link',
+        sessionDate: '2026-12-06T14:00:00',
+        splitMode: 'EQUAL',
+        participantKeys: ['SELF', suruId],
+        itemUsages: [{ billItemId: bill2.data.bill.items[0]._id, amountPaise: 6000 }],
+      },
+    });
+
+    const soorajRoom2 = await apiFetch(`/rooms/${roomId}`, { token: sooraj.token });
+    assert.equal(soorajRoom2.data.iNeedToPay[0].amountPaise, 8000);
+
+    // 6. Arjun marks ₹80 received in Room -> BOTH Room and Suru's personal People ledger settle to ₹0!
+    const settleRoom = await apiFetch(`/rooms/${roomId}/settlements`, {
+      method: 'POST',
+      token: arjun.token,
+      body: { fromUserId: sooraj.id, toUserId: arjun.id, amountPaise: 8000, paymentMethod: 'UPI' },
+    });
+    assert.equal(settleRoom.status, 201);
+
+    const suruLedger = await apiFetch(`/people/${suruId}/ledger`, { token: arjun.token });
+    assert.equal(suruLedger.data.summary.netPendingPaise, 0);
+  });
 });

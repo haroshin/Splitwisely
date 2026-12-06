@@ -139,6 +139,11 @@ export default function PeoplePage() {
                       <p className="text-xs text-slate-500 truncate">
                         {person.phone || person.notes || 'No notes'}
                       </p>
+                      {person.linkedMemberName && (
+                        <span className="inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                          Room: {person.linkedMemberName} ({person.linkedRoomName})
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="flex items-center gap-0.5 shrink-0">

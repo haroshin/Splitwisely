@@ -5,6 +5,8 @@ import Room from '../models/Room.js';
 import Bill from '../models/Bill.js';
 import SplitSession from '../models/SplitSession.js';
 import Expense from '../models/Expense.js';
+import Person from '../models/Person.js';
+import Settlement from '../models/Settlement.js';
 import RoomSettlement from '../models/RoomSettlement.js';
 import { AppError, asyncHandler } from '../middleware/errorHandler.js';
 import { computeSplitAllocations } from '../services/splitCalculator.js';
@@ -864,6 +866,24 @@ export const createRoomSettlement = asyncHandler(async (req, res) => {
     createdBy: req.user._id,
   });
 
+  // If receiver has a personal contact (e.g., "Suru") linked to this roommate, sync settlement there too
+  const linkedContact = await Person.findOne({
+    userId: req.user._id,
+    linkedRoomId: room._id,
+    linkedUserId: fromMember.userId,
+  }).lean();
+  if (linkedContact) {
+    await Settlement.create({
+      userId: req.user._id,
+      personId: linkedContact._id,
+      amountPaise,
+      settledAt: parsedDate,
+      paymentMethod,
+      notes: notes ? `${notes} (Room: ${room.name})` : `Room: ${room.name}`,
+      roomSettlementId: settlement._id,
+    });
+  }
+
   res.status(201).json({ settlement });
 });
 
@@ -904,6 +924,19 @@ export const updateRoomSettlement = asyncHandler(async (req, res) => {
   }
 
   await settlement.save();
+
+  // Keep synced personal Settlement (if any) updated
+  await Settlement.updateMany(
+    { userId: req.user._id, roomSettlementId: settlement._id },
+    {
+      $set: {
+        amountPaise: settlement.amountPaise,
+        settledAt: settlement.settledAt,
+        paymentMethod: settlement.paymentMethod,
+      },
+    }
+  );
+
   res.json({ settlement });
 });
 
@@ -919,7 +952,10 @@ export const deleteRoomSettlement = asyncHandler(async (req, res) => {
     throw new AppError('Only the person who received this payment can delete it.', 403);
   }
 
-  await settlement.deleteOne();
+  await Promise.all([
+    Settlement.deleteMany({ userId: req.user._id, roomSettlementId: settlement._id }),
+    settlement.deleteOne(),
+  ]);
   res.json({ message: 'Room settlement deleted' });
 });
 

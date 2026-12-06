@@ -16,8 +16,9 @@ import {
   Split,
   ArrowDownLeft,
   ArrowUpRight,
+  Link2,
 } from 'lucide-react';
-import { roomsApi, getErrorMessage } from '../api/client';
+import { roomsApi, peopleApi, getErrorMessage } from '../api/client';
 import { formatDateShort, formatMoney, getInitials } from '../utils/currency';
 import { useAuth } from '../context/AuthContext';
 import RoomSettingsModal from '../components/rooms/RoomSettingsModal';
@@ -29,6 +30,8 @@ export default function RoomDetailPage() {
   const { user } = useAuth();
 
   const [data, setData] = useState(null);
+  const [myContacts, setMyContacts] = useState([]);
+  const [linkingMemberId, setLinkingMemberId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [tab, setTab] = useState('BALANCES'); // BALANCES | MEMBERS
@@ -46,14 +49,34 @@ export default function RoomDetailPage() {
     setLoading(true);
     setError('');
     try {
-      const res = await roomsApi.detail(roomId);
+      const [res, peopleRes] = await Promise.all([
+        roomsApi.detail(roomId),
+        peopleApi.list().catch(() => ({ people: [] })),
+      ]);
       setData(res);
+      setMyContacts(peopleRes.people || []);
     } catch (err) {
       setError(getErrorMessage(err, 'Failed to load room'));
     } finally {
       setLoading(false);
     }
   }, [roomId]);
+
+  const handleLinkMemberToContact = async (memberUserId, personId) => {
+    if (!personId) return;
+    setLinkingMemberId(memberUserId);
+    try {
+      await peopleApi.update(personId, {
+        linkedRoomId: roomId,
+        linkedUserId: memberUserId,
+      });
+      await loadRoom();
+    } catch (err) {
+      alert(getErrorMessage(err, 'Could not link contact'));
+    } finally {
+      setLinkingMemberId(null);
+    }
+  };
 
   useEffect(() => {
     loadRoom();
@@ -322,6 +345,11 @@ export default function RoomDetailPage() {
                             <div className="flex items-center gap-1.5">
                               <span className="text-sm font-extrabold text-slate-900 truncate">
                                 {person.name}
+                                {person.nickname && person.nickname !== person.name && (
+                                  <span className="text-xs font-semibold text-indigo-600 ml-1">
+                                    ({person.nickname})
+                                  </span>
+                                )}
                               </span>
                               {isOpen ? (
                                 <ChevronUp className="w-4 h-4 text-slate-400" />
@@ -436,6 +464,11 @@ export default function RoomDetailPage() {
                             <div className="flex items-center gap-1.5">
                               <span className="text-sm font-extrabold text-slate-900 truncate">
                                 {person.name}
+                                {person.nickname && person.nickname !== person.name && (
+                                  <span className="text-xs font-semibold text-indigo-600 ml-1">
+                                    ({person.nickname})
+                                  </span>
+                                )}
                               </span>
                               {isOpen ? (
                                 <ChevronUp className="w-4 h-4 text-slate-400" />
@@ -640,48 +673,84 @@ export default function RoomDetailPage() {
               </h2>
             </div>
             <div className="divide-y divide-slate-100">
-              {room.members.map((m) => (
-                <div
-                  key={m.userId}
-                  className="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    {m.avatarUrl ? (
-                      <img
-                        src={m.avatarUrl}
-                        alt={m.name}
-                        className="w-9 h-9 rounded-full object-cover border border-slate-200"
-                      />
-                    ) : (
-                      <div className="w-9 h-9 rounded-full bg-emerald-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
-                        {getInitials(m.name)}
+              {room.members.map((m) => {
+                const isMe = String(m.userId) === String(user?.id);
+                const linkedContact = myContacts.find(
+                  (c) =>
+                    String(c.linkedRoomId) === String(room._id) &&
+                    String(c.linkedUserId) === String(m.userId)
+                );
+                const availableContacts = myContacts.filter(
+                  (c) => !c.linkedUserId || String(c.linkedUserId) === String(m.userId)
+                );
+
+                return (
+                  <div
+                    key={m.userId}
+                    className="px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      {m.avatarUrl ? (
+                        <img
+                          src={m.avatarUrl}
+                          alt={m.name}
+                          className="w-9 h-9 rounded-full object-cover border border-slate-200"
+                        />
+                      ) : (
+                        <div className="w-9 h-9 rounded-full bg-emerald-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                          {getInitials(m.name)}
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-bold text-slate-900 truncate">{m.name}</span>
+                          {m.role === 'ADMIN' && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
+                              Admin
+                            </span>
+                          )}
+                          {linkedContact && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                              <Link2 className="w-3 h-3" /> Linked as &ldquo;{linkedContact.name}&rdquo;
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-500 truncate">{m.email}</p>
                       </div>
-                    )}
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-bold text-slate-900 truncate">{m.name}</span>
-                        {m.role === 'ADMIN' && (
-                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
-                            Admin
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-xs text-slate-500 truncate">{m.email}</p>
+                    </div>
+
+                    <div className="flex items-center gap-2 self-end sm:self-center">
+                      {!isMe && !linkedContact && availableContacts.length > 0 && (
+                        <select
+                          disabled={linkingMemberId === m.userId}
+                          defaultValue=""
+                          onChange={(e) => handleLinkMemberToContact(m.userId, e.target.value)}
+                          className="px-2.5 py-1.5 rounded-xl border border-indigo-200 bg-indigo-50/70 text-indigo-800 text-xs font-semibold cursor-pointer"
+                        >
+                          <option value="" disabled>
+                            Link to my contact...
+                          </option>
+                          {availableContacts.map((c) => (
+                            <option key={c._id} value={c._id}>
+                              Link to &ldquo;{c.name}&rdquo;
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      {myRole === 'ADMIN' && !isMe && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveMember(m)}
+                          className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                          title="Remove member"
+                        >
+                          <UserMinus className="w-4 h-4" />
+                        </button>
+                      )}
                     </div>
                   </div>
-
-                  {myRole === 'ADMIN' && m.userId !== user?.id && (
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveMember(m)}
-                      className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                      title="Remove member"
-                    >
-                      <UserMinus className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
