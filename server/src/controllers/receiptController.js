@@ -22,7 +22,15 @@ export const scanReceiptSchema = z.object({
 });
 
 const RECEIPT_PROMPT = `You are an expert Indian grocery, supermarket, meat shop, restaurant, and delivery app (Blinkit, Zepto, Swiggy Instamart, BigBasket, DMart) receipt scanner.
-Extract the purchased line items from this receipt image as strict JSON.
+Extract the purchased line items from this receipt image and return ONLY a valid JSON object matching this exact structure:
+{
+  "title": "Store or Bill Name",
+  "category": "One of: ${ALLOWED_CATEGORIES.join(', ')}",
+  "purchaseDate": "YYYY-MM-DD or empty string",
+  "items": [
+    { "name": "Item Name", "amount": 100 }
+  ]
+}
 
 Rules:
 - Extract every individual purchased product/item and its final line price in INR (rupees, number).
@@ -30,11 +38,9 @@ Rules:
 - If quantity > 1 (e.g. 2 x ₹40 = ₹80), use the final line total (80).
 - DO NOT include summary rows such as Subtotal, Grand Total, Total, Tax, CGST, SGST, GST, Round Off, Discount, Savings, Cash Paid, Change, or Balance as items.
 - Keep item names short, clean, and human-readable (e.g. "Mango", "Chicken Curry Cut", "Tomato").
-- Pick the best matching category from: ${ALLOWED_CATEGORIES.join(', ')}.
-- If a date is visible on the receipt, format purchaseDate as YYYY-MM-DD, otherwise return an empty string "".
-- Give a short, clean store or bill title (e.g., "Blinkit Groceries", "Fresh Mart", "Vegetables & Meat").`;
+- Return ONLY JSON with no extra markdown or commentary.`;
 
-const RESPONSE_SCHEMA = {
+const GEMINI_RESPONSE_SCHEMA = {
   type: 'OBJECT',
   properties: {
     title: { type: 'STRING' },
@@ -55,9 +61,153 @@ const RESPONSE_SCHEMA = {
   required: ['title', 'category', 'items'],
 };
 
-let cachedWorkingModel = null;
+let cachedGroqModel = null;
+let cachedGeminiModel = null;
 
-async function discoverFlashModels(apiKey) {
+function extractJsonObject(rawText) {
+  if (!rawText) return null;
+  const trimmed = rawText.trim();
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    if (fenced) {
+      try {
+        return JSON.parse(fenced[1].trim());
+      } catch {}
+    }
+    const braceStart = trimmed.indexOf('{');
+    const braceEnd = trimmed.lastIndexOf('}');
+    if (braceStart !== -1 && braceEnd > braceStart) {
+      try {
+        return JSON.parse(trimmed.slice(braceStart, braceEnd + 1));
+      } catch {}
+    }
+    return null;
+  }
+}
+
+function normalizeParsedReceipt(parsed, engine, model) {
+  const normalizedItems = (Array.isArray(parsed?.items) ? parsed.items : [])
+    .map((item) => ({
+      name: String(item?.name || '').trim().slice(0, 80),
+      amount: Math.round(Number(item?.amount || 0) * 100) / 100,
+    }))
+    .filter((item) => item.name.length > 0 && Number.isFinite(item.amount) && item.amount > 0)
+    .map((item) => ({
+      name: item.name,
+      amount: String(item.amount),
+    }));
+
+  const category = ALLOWED_CATEGORIES.includes(parsed?.category) ? parsed.category : 'Groceries';
+  const purchaseDate = /^\d{4}-\d{2}-\d{2}$/.test(parsed?.purchaseDate || '')
+    ? parsed.purchaseDate
+    : null;
+
+  return {
+    engine,
+    model,
+    title: String(parsed?.title || 'Scanned Bill').trim().slice(0, 120),
+    category,
+    purchaseDate,
+    items: normalizedItems,
+  };
+}
+
+// ---- GROQ VISION (Works globally across all Render regions, Free Tier) ----
+
+async function discoverGroqVisionModels(apiKey) {
+  try {
+    const res = await fetch('https://api.groq.com/openai/v1/models', {
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return (data.data || [])
+      .map((m) => m.id)
+      .filter((id) => /llama-4|vision/i.test(id) && !/guard/i.test(id));
+  } catch {
+    return [];
+  }
+}
+
+async function callGroqVision({ apiKey, imageBase64, mimeType }) {
+  const preferred = (process.env.GROQ_MODEL || '').trim();
+  const candidates = [
+    ...(preferred ? [preferred] : []),
+    ...(cachedGroqModel ? [cachedGroqModel] : []),
+    'meta-llama/llama-4-scout-17b-16e-instruct',
+    'meta-llama/llama-4-maverick-17b-128e-instruct',
+  ];
+
+  const tried = new Set();
+  let lastErr = 'Groq Vision API request failed';
+
+  const tryList = async (list) => {
+    for (const model of list) {
+      if (!model || tried.has(model)) continue;
+      tried.add(model);
+
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          temperature: 0.1,
+          max_tokens: 1500,
+          response_format: { type: 'json_object' },
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: RECEIPT_PROMPT },
+                {
+                  type: 'image_url',
+                  image_url: {
+                    url: `data:${mimeType};base64,${imageBase64}`,
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        const rawText = data?.choices?.[0]?.message?.content || '';
+        const parsed = extractJsonObject(rawText);
+        if (parsed) {
+          cachedGroqModel = model;
+          return { ok: true, result: normalizeParsedReceipt(parsed, 'groq', model) };
+        }
+        lastErr = 'Groq returned non-JSON response';
+      } else {
+        lastErr = data?.error?.message || `Groq model ${model} returned HTTP ${res.status}`;
+        if (res.status === 401 || res.status === 403) {
+          return { ok: false, error: lastErr };
+        }
+      }
+    }
+    return { ok: false, error: lastErr };
+  };
+
+  let attempt = await tryList(candidates);
+  if (!attempt.ok && !/invalid api key|unauthorized/i.test(attempt.error || '')) {
+    const discovered = await discoverGroqVisionModels(apiKey);
+    if (discovered.length > 0) {
+      attempt = await tryList(discovered.slice(0, 4));
+    }
+  }
+  return attempt;
+}
+
+// ---- GEMINI VISION ----
+
+async function discoverGeminiFlashModels(apiKey) {
   try {
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
@@ -74,7 +224,6 @@ async function discoverFlashModels(apiKey) {
       .map((m) => m.name.replace(/^models\//, ''))
       .filter((name) => !/embedding|tts|audio|live|thinking|image-generation/i.test(name));
 
-    // Prefer newest version numbers first (reverse lexicographical works well for gemini-3.x > gemini-2.5)
     models.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
     return models;
   } catch {
@@ -82,139 +231,114 @@ async function discoverFlashModels(apiKey) {
   }
 }
 
-async function callGeminiModel({ apiKey, model, imageBase64, mimeType }) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
-
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            { text: RECEIPT_PROMPT },
-            {
-              inline_data: {
-                mime_type: mimeType,
-                data: imageBase64,
-              },
-            },
-          ],
-        },
-      ],
-      generationConfig: {
-        temperature: 0.1,
-        responseMimeType: 'application/json',
-        responseSchema: RESPONSE_SCHEMA,
-      },
-    }),
-  });
-
-  const data = await response.json().catch(() => ({}));
-  return { ok: response.ok, status: response.status, data };
-}
-
-export const scanReceipt = asyncHandler(async (req, res) => {
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-  if (!apiKey) {
-    throw new AppError('Gemini AI scanner is not configured (missing GEMINI_API_KEY)', 503);
-  }
-
-  const cleanBase64 = req.body.imageBase64.replace(/^data:[^;]+;base64,/, '');
-  const mimeType = req.body.mimeType || 'image/jpeg';
-
-  const preferredModel = (process.env.GEMINI_MODEL || '').trim();
-  const initialCandidates = [
-    ...(preferredModel ? [preferredModel] : []),
-    ...(cachedWorkingModel ? [cachedWorkingModel] : []),
+async function callGeminiVision({ apiKey, imageBase64, mimeType }) {
+  const preferred = (process.env.GEMINI_MODEL || '').trim();
+  const candidates = [
+    ...(preferred ? [preferred] : []),
+    ...(cachedGeminiModel ? [cachedGeminiModel] : []),
     'gemini-3.8-flash',
     'gemini-2.5-flash',
     'gemini-flash-latest',
   ];
 
   const tried = new Set();
-  let lastErrorMsg = 'Gemini API request failed';
-  let resultData = null;
-  let usedModel = '';
+  let lastErr = 'Gemini API request failed';
 
   const tryList = async (list) => {
     for (const model of list) {
       if (!model || tried.has(model)) continue;
       tried.add(model);
 
-      const attempt = await callGeminiModel({
-        apiKey,
-        model,
-        imageBase64: cleanBase64,
-        mimeType,
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                { text: RECEIPT_PROMPT },
+                { inline_data: { mime_type: mimeType, data: imageBase64 } },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.1,
+            responseMimeType: 'application/json',
+            responseSchema: GEMINI_RESPONSE_SCHEMA,
+          },
+        }),
       });
 
-      if (attempt.ok) {
-        resultData = attempt.data;
-        usedModel = model;
-        cachedWorkingModel = model;
-        return true;
-      }
-
-      lastErrorMsg =
-        attempt.data?.error?.message || `Gemini model ${model} returned HTTP ${attempt.status}`;
-
-      // Stop immediately on invalid API key (400/401/403 with API key error)
-      if (attempt.status === 401 || attempt.status === 403) {
-        return false;
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const parsed = extractJsonObject(rawText);
+        if (parsed) {
+          cachedGeminiModel = model;
+          return { ok: true, result: normalizeParsedReceipt(parsed, 'gemini', model) };
+        }
+        lastErr = 'Gemini returned non-JSON response';
+      } else {
+        lastErr = data?.error?.message || `Gemini model ${model} returned HTTP ${res.status}`;
+        if (res.status === 401 || res.status === 403 || /location is not supported/i.test(lastErr)) {
+          return { ok: false, error: lastErr };
+        }
       }
     }
-    return false;
+    return { ok: false, error: lastErr };
   };
 
-  let succeeded = await tryList(initialCandidates);
-  if (!succeeded && !/api key|permission|unauthorized/i.test(lastErrorMsg)) {
-    // Auto-discover available Gemini Flash models for this key
-    const discovered = await discoverFlashModels(apiKey);
+  let attempt = await tryList(candidates);
+  if (!attempt.ok && !/api key|permission|unauthorized|location is not supported/i.test(attempt.error || '')) {
+    const discovered = await discoverGeminiFlashModels(apiKey);
     if (discovered.length > 0) {
-      succeeded = await tryList(discovered.slice(0, 5));
+      attempt = await tryList(discovered.slice(0, 4));
     }
   }
+  return attempt;
+}
 
-  if (!succeeded || !resultData) {
-    throw new AppError(lastErrorMsg, 502);
+export const scanReceipt = asyncHandler(async (req, res) => {
+  const groqKey = (process.env.GROQ_API_KEY || '').trim();
+  const geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+
+  if (!groqKey && !geminiKey) {
+    throw new AppError(
+      'AI receipt scanner is not configured (set GROQ_API_KEY or GEMINI_API_KEY)',
+      503
+    );
   }
 
-  const rawText = resultData?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-  if (!rawText) {
-    throw new AppError('Gemini returned an empty response for this receipt', 502);
+  const cleanBase64 = req.body.imageBase64.replace(/^data:[^;]+;base64,/, '');
+  const mimeType = req.body.mimeType || 'image/jpeg';
+
+  const errors = [];
+
+  if (groqKey) {
+    const groqAttempt = await callGroqVision({
+      apiKey: groqKey,
+      imageBase64: cleanBase64,
+      mimeType,
+    });
+    if (groqAttempt.ok) {
+      return res.json(groqAttempt.result);
+    }
+    errors.push(`Groq: ${groqAttempt.error}`);
   }
 
-  let parsed;
-  try {
-    parsed = JSON.parse(rawText);
-  } catch {
-    throw new AppError('Could not parse structured receipt JSON from Gemini', 502);
+  if (geminiKey) {
+    const geminiAttempt = await callGeminiVision({
+      apiKey: geminiKey,
+      imageBase64: cleanBase64,
+      mimeType,
+    });
+    if (geminiAttempt.ok) {
+      return res.json(geminiAttempt.result);
+    }
+    errors.push(`Gemini: ${geminiAttempt.error}`);
   }
 
-  const normalizedItems = (Array.isArray(parsed.items) ? parsed.items : [])
-    .map((item) => ({
-      name: String(item?.name || '').trim().slice(0, 80),
-      amount: Math.round(Number(item?.amount || 0) * 100) / 100,
-    }))
-    .filter((item) => item.name.length > 0 && Number.isFinite(item.amount) && item.amount > 0)
-    .map((item) => ({
-      name: item.name,
-      amount: String(item.amount),
-    }));
-
-  const category = ALLOWED_CATEGORIES.includes(parsed.category) ? parsed.category : 'Groceries';
-  const purchaseDate = /^\d{4}-\d{2}-\d{2}$/.test(parsed.purchaseDate || '')
-    ? parsed.purchaseDate
-    : null;
-
-  res.json({
-    engine: 'gemini',
-    model: usedModel,
-    title: String(parsed.title || 'Scanned Bill').trim().slice(0, 120),
-    category,
-    purchaseDate,
-    items: normalizedItems,
-  });
+  throw new AppError(errors.join(' | ') || 'AI receipt scan failed', 502);
 });

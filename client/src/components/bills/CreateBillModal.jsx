@@ -93,20 +93,22 @@ export default function CreateBillModal({ open, onClose, onCreated }) {
     if (parsed.items.length > 0) {
       setItems(parsed.items);
       const engineLabel =
-        parsed.engine === 'gemini'
-          ? `via Gemini AI (${parsed.model || 'Flash'})`
-          : parsed.engine === 'ocr'
-            ? 'via on-device OCR'
-            : 'from pasted text';
+        parsed.engine === 'groq'
+          ? 'via Groq AI Vision'
+          : parsed.engine === 'gemini'
+            ? `via Gemini AI (${parsed.model || 'Flash'})`
+            : parsed.engine === 'ocr'
+              ? 'via on-device OCR'
+              : 'from pasted text';
       setScanNotice(
         `Extracted ${parsed.items.length} ${parsed.items.length === 1 ? 'item' : 'items'} ${engineLabel} — review or edit below before saving.`
       );
-      setError(parsed.geminiError ? `Note: Gemini AI skipped (${parsed.geminiError})` : '');
+      setError(parsed.geminiError ? `Note: AI Vision skipped (${parsed.geminiError})` : '');
     } else {
       setScanNotice('');
       setError(
         parsed.geminiError
-          ? `Gemini AI error: ${parsed.geminiError}. On-device OCR also couldn't detect clear item prices.`
+          ? `AI Vision error: ${parsed.geminiError}. On-device OCR also couldn't detect clear item prices.`
           : 'Could not detect clear item + price lines. Try a brighter close-up photo, or copy the text with Google Lens and tap "Paste Text".'
       );
       if (rawText) setShowRawText(true);
@@ -230,7 +232,7 @@ export default function CreateBillModal({ open, onClose, onCreated }) {
               Auto-Fill from Bill Photo or Google Lens
             </span>
             <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white text-emerald-700 border border-emerald-200">
-              Gemini AI + OCR
+              AI Vision + OCR
             </span>
           </div>
 

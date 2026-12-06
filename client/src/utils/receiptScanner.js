@@ -121,12 +121,12 @@ export async function scanReceiptImage(file, onProgress) {
   const { imageBase64, mimeType } = await compressImageToBase64(file);
 
   try {
-    onProgress?.({ status: 'Reading bill with Gemini AI...', progress: 55 });
+    onProgress?.({ status: 'Reading bill with AI Vision...', progress: 55 });
     const aiResult = await billsApi.scanReceipt({ imageBase64, mimeType });
     onProgress?.({ status: 'Done!', progress: 100 });
     return {
-      engine: 'gemini',
-      model: aiResult.model || 'gemini',
+      engine: aiResult.engine || 'ai',
+      model: aiResult.model || 'AI Vision',
       rawText: '',
       title: aiResult.title || 'Scanned Bill',
       category: aiResult.category || 'Groceries',
