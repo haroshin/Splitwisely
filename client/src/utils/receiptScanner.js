@@ -135,12 +135,14 @@ export async function scanReceiptImage(file, onProgress) {
     };
   } catch (err) {
     const status = err?.response?.status;
+    const serverMsg = err?.response?.data?.message || err?.message || '';
     // Fallback cleanly to on-device OCR when Gemini is not configured (503) or unreachable
     if (status === 503 || status === 502 || !status) {
       const fallback = await runLocalOcrFallback(file, onProgress);
       return {
         ...fallback,
         fallbackFromGemini: status !== 503,
+        geminiError: status !== 503 ? serverMsg : '',
       };
     }
     throw err;

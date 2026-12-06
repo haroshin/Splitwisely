@@ -94,18 +94,20 @@ export default function CreateBillModal({ open, onClose, onCreated }) {
       setItems(parsed.items);
       const engineLabel =
         parsed.engine === 'gemini'
-          ? 'via Gemini AI'
+          ? `via Gemini AI (${parsed.model || 'Flash'})`
           : parsed.engine === 'ocr'
             ? 'via on-device OCR'
             : 'from pasted text';
       setScanNotice(
         `Extracted ${parsed.items.length} ${parsed.items.length === 1 ? 'item' : 'items'} ${engineLabel} — review or edit below before saving.`
       );
-      setError('');
+      setError(parsed.geminiError ? `Note: Gemini AI skipped (${parsed.geminiError})` : '');
     } else {
       setScanNotice('');
       setError(
-        'Could not detect clear item + price lines. Try a brighter close-up photo, or copy the text with Google Lens and tap "Paste Text".'
+        parsed.geminiError
+          ? `Gemini AI error: ${parsed.geminiError}. On-device OCR also couldn't detect clear item prices.`
+          : 'Could not detect clear item + price lines. Try a brighter close-up photo, or copy the text with Google Lens and tap "Paste Text".'
       );
       if (rawText) setShowRawText(true);
     }

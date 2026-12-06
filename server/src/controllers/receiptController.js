@@ -29,7 +29,6 @@ Rules:
 - If an item shows both MRP (crossed out / higher) and selling price (lower), use the actual selling price paid.
 - If quantity > 1 (e.g. 2 x ₹40 = ₹80), use the final line total (80).
 - DO NOT include summary rows such as Subtotal, Grand Total, Total, Tax, CGST, SGST, GST, Round Off, Discount, Savings, Cash Paid, Change, or Balance as items.
-- You may include Delivery Fee / Packing Charge only if it is clearly a separate billed line item; skip taxes/subtotals.
 - Keep item names short, clean, and human-readable (e.g. "Mango", "Chicken Curry Cut", "Tomato").
 - Pick the best matching category from: ${ALLOWED_CATEGORIES.join(', ')}.
 - If a date is visible on the receipt, format purchaseDate as YYYY-MM-DD, otherwise return an empty string "".
@@ -55,6 +54,33 @@ const RESPONSE_SCHEMA = {
   },
   required: ['title', 'category', 'items'],
 };
+
+let cachedWorkingModel = null;
+
+async function discoverFlashModels(apiKey) {
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    const models = (data.models || [])
+      .filter(
+        (m) =>
+          Array.isArray(m.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes('generateContent') &&
+          /gemini.*flash/i.test(m.name || '')
+      )
+      .map((m) => m.name.replace(/^models\//, ''))
+      .filter((name) => !/embedding|tts|audio|live|thinking|image-generation/i.test(name));
+
+    // Prefer newest version numbers first (reverse lexicographical works well for gemini-3.x > gemini-2.5)
+    models.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+    return models;
+  } catch {
+    return [];
+  }
+}
 
 async function callGeminiModel({ apiKey, model, imageBase64, mimeType }) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -95,42 +121,63 @@ export const scanReceipt = asyncHandler(async (req, res) => {
     throw new AppError('Gemini AI scanner is not configured (missing GEMINI_API_KEY)', 503);
   }
 
-  // Strip optional data URL prefix if client sent one
   const cleanBase64 = req.body.imageBase64.replace(/^data:[^;]+;base64,/, '');
   const mimeType = req.body.mimeType || 'image/jpeg';
 
   const preferredModel = (process.env.GEMINI_MODEL || '').trim();
-  const modelsToTry = [
+  const initialCandidates = [
     ...(preferredModel ? [preferredModel] : []),
+    ...(cachedWorkingModel ? [cachedWorkingModel] : []),
+    'gemini-3.8-flash',
     'gemini-2.5-flash',
-    'gemini-2.0-flash',
+    'gemini-flash-latest',
   ];
 
+  const tried = new Set();
   let lastErrorMsg = 'Gemini API request failed';
   let resultData = null;
   let usedModel = '';
 
-  for (const model of [...new Set(modelsToTry)]) {
-    const attempt = await callGeminiModel({
-      apiKey,
-      model,
-      imageBase64: cleanBase64,
-      mimeType,
-    });
-    if (attempt.ok) {
-      resultData = attempt.data;
-      usedModel = model;
-      break;
+  const tryList = async (list) => {
+    for (const model of list) {
+      if (!model || tried.has(model)) continue;
+      tried.add(model);
+
+      const attempt = await callGeminiModel({
+        apiKey,
+        model,
+        imageBase64: cleanBase64,
+        mimeType,
+      });
+
+      if (attempt.ok) {
+        resultData = attempt.data;
+        usedModel = model;
+        cachedWorkingModel = model;
+        return true;
+      }
+
+      lastErrorMsg =
+        attempt.data?.error?.message || `Gemini model ${model} returned HTTP ${attempt.status}`;
+
+      // Stop immediately on invalid API key (400/401/403 with API key error)
+      if (attempt.status === 401 || attempt.status === 403) {
+        return false;
+      }
     }
-    lastErrorMsg =
-      attempt.data?.error?.message || `Gemini model ${model} returned HTTP ${attempt.status}`;
-    // Only try fallback model on 404/model-not-found or overload (503/429)
-    if (![404, 429, 503].includes(attempt.status)) {
-      break;
+    return false;
+  };
+
+  let succeeded = await tryList(initialCandidates);
+  if (!succeeded && !/api key|permission|unauthorized/i.test(lastErrorMsg)) {
+    // Auto-discover available Gemini Flash models for this key
+    const discovered = await discoverFlashModels(apiKey);
+    if (discovered.length > 0) {
+      succeeded = await tryList(discovered.slice(0, 5));
     }
   }
 
-  if (!resultData) {
+  if (!succeeded || !resultData) {
     throw new AppError(lastErrorMsg, 502);
   }
 
@@ -171,4 +218,3 @@ export const scanReceipt = asyncHandler(async (req, res) => {
     items: normalizedItems,
   });
 });
-
