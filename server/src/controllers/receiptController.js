@@ -125,7 +125,11 @@ async function discoverGroqVisionModels(apiKey) {
     const data = await res.json();
     return (data.data || [])
       .map((m) => m.id)
-      .filter((id) => /llama-4|vision/i.test(id) && !/guard/i.test(id));
+      .filter(
+        (id) =>
+          /qwen|muse|vision|\bvl\b|llama-4|pixtral|omni/i.test(id) &&
+          !/guard|whisper|tts|audio|safeguard|embed/i.test(id)
+      );
   } catch {
     return [];
   }
@@ -136,47 +140,60 @@ async function callGroqVision({ apiKey, imageBase64, mimeType }) {
   const candidates = [
     ...(preferred ? [preferred] : []),
     ...(cachedGroqModel ? [cachedGroqModel] : []),
-    'meta-llama/llama-4-scout-17b-16e-instruct',
-    'meta-llama/llama-4-maverick-17b-128e-instruct',
+    'qwen/qwen3.8-27b',
+    'meta-models/muse-spark-open',
   ];
 
   const tried = new Set();
   let lastErr = 'Groq Vision API request failed';
+
+  const sendRequest = async (model, useJsonFormat = true) => {
+    const body = {
+      model,
+      temperature: 0.1,
+      max_tokens: 1500,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: RECEIPT_PROMPT },
+            {
+              type: 'image_url',
+              image_url: {
+                url: `data:${mimeType};base64,${imageBase64}`,
+              },
+            },
+          ],
+        },
+      ],
+    };
+    if (useJsonFormat) {
+      body.response_format = { type: 'json_object' };
+    }
+
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { res, data };
+  };
 
   const tryList = async (list) => {
     for (const model of list) {
       if (!model || tried.has(model)) continue;
       tried.add(model);
 
-      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model,
-          temperature: 0.1,
-          max_tokens: 1500,
-          response_format: { type: 'json_object' },
-          messages: [
-            {
-              role: 'user',
-              content: [
-                { type: 'text', text: RECEIPT_PROMPT },
-                {
-                  type: 'image_url',
-                  image_url: {
-                    url: `data:${mimeType};base64,${imageBase64}`,
-                  },
-                },
-              ],
-            },
-          ],
-        }),
-      });
+      let { res, data } = await sendRequest(model, true);
+      // Retry without response_format if the model rejects JSON mode with vision
+      if (!res.ok && res.status === 400 && /response_format|json_object/i.test(data?.error?.message || '')) {
+        ({ res, data } = await sendRequest(model, false));
+      }
 
-      const data = await res.json().catch(() => ({}));
       if (res.ok) {
         const rawText = data?.choices?.[0]?.message?.content || '';
         const parsed = extractJsonObject(rawText);
@@ -199,7 +216,7 @@ async function callGroqVision({ apiKey, imageBase64, mimeType }) {
   if (!attempt.ok && !/invalid api key|unauthorized/i.test(attempt.error || '')) {
     const discovered = await discoverGroqVisionModels(apiKey);
     if (discovered.length > 0) {
-      attempt = await tryList(discovered.slice(0, 4));
+      attempt = await tryList(discovered.slice(0, 6));
     }
   }
   return attempt;
